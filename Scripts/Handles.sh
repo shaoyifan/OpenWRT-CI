@@ -97,31 +97,91 @@ fi
 #	echo "cpuusage has been fixed!"
 #fi
 #
-# --- 10. 首页概览：CPU 行只留 USR/SYS，新增 NSS、PPE 两个独立行（百分比放最前） ---
+# --- 10. 首页概览：CPU 行只留 USR/SYS，NSS/PPE 在 System 栏内直接显示进度条 ---
+# 数据仍来自同一次 luci.getCPUUsage 采样（/sbin/cpuusage），不新增 ubus 调用、不改 ACL、不重复跑 top
 SYS_10="./feeds/luci/modules/luci-mod-status/htdocs/luci-static/resources/view/status/include/10_system.js"
-if [ -f "$SYS_10" ] && ! grep -q "cuNss" "$SYS_10"; then
+if [ -f "$SYS_10" ] && ! grep -q "athFlowCell" "$SYS_10"; then
 	echo " "
 
-	# 在 var fields = [ 前插入解析代码。全部用字符串切分，不做任何加工：NSS/PPE 段按原样显示
-	awk '/var fields = \[/ && !done {
-		print "\t\tvar cu     = cpuusage.cpuusage || \"\";"
-		print "\t\tvar cuMain = cu.split(\" PPE:\")[0].trim();"
-		print "\t\tvar cuRest = cu.indexOf(\"PPE:\") >= 0 ? cu.slice(cu.indexOf(\"PPE:\")) : null;"
-		print "\t\tvar cuNss = null, cuPpe = null;"
-		print "\t\tif (cuRest) {"
-		print "\t\t\tvar seg = cuRest.split(\" NSS:\");"
-		print "\t\t\tcuPpe = seg[0].trim().slice(4).trim();"
-		print "\t\t\tif (seg[1])"
-		print "\t\t\t\tcuNss = seg[1].trim();"
-		print "\t\t}"
-		done = 1
-	}
-	{ print }' "$SYS_10" > "$SYS_10.tmp" && mv "$SYS_10.tmp" "$SYS_10"
+	# 模块顶层：与 20_memory.js / 30_network.js 同款 cbi-progressbar
+	cat > "$SYS_10.helpers" <<'HELPERS'
+function athProgressbar(value, max, v4, v6) {
+	var vn = parseInt(value) || 0,
+	    mn = parseInt(max) || 100,
+	    pc = Math.min(100, Math.floor((100 / mn) * vn)),
+	    title = '%s / %s (%d%%)'.format(vn, mn, pc),
+	    segs = [];
 
-	# CPU 行只显示 USR/SYS；紧跟 NSS、PPE 两个独立行，数组最后一项不带尾逗号
+	if (v4 != null && v6 != null && (v4 + v6) > 0) {
+		title += ' · IPv4 %d / IPv6 %d'.format(v4, v6);
+		segs.push(E('div', {
+			'style': 'height:100%;width:%.2f%%;background-color:inherit'.format(100 * v4 / (v4 + v6))
+		}));
+		segs.push(E('div', {
+			'style': 'height:100%;width:%.2f%%;background-color:inherit;background-image:repeating-linear-gradient(45deg,rgba(255,255,255,.55) 0 3px,rgba(0,0,0,.16) 3px 6px)'.format(100 * v6 / (v4 + v6))
+		}));
+	}
+
+	return E('div', {
+		'class': 'cbi-progressbar',
+		'title': title
+	}, [ E('div', {
+		'style': 'width:%.2f%%;display:flex;overflow:hidden'.format(pc)
+	}, segs) ]);
+}
+
+function athFlowCell(text) {
+	var m = /(\d+)\s*\/\s*(\d+)(.*)/.exec(text || '');
+
+	if (!m)
+		return text || '?';
+
+	var p = /IPv4:\s*(\d+)\s+IPv6:\s*(\d+)/.exec(m[3] || ''),
+	    v4 = p ? +p[1] : null,
+	    v6 = p ? +p[2] : null;
+
+	return athProgressbar(+m[1], +m[2], v4, v6);
+}
+
+HELPERS
+	awk -v f="$SYS_10.helpers" '
+		/^return baseclass\.extend\(\{/ && !done {
+			while ((getline line < f) > 0) print line
+			close(f)
+			done = 1
+		}
+		{ print }
+	' "$SYS_10" > "$SYS_10.tmp" && mv "$SYS_10.tmp" "$SYS_10"
+	rm -f "$SYS_10.helpers"
+
+	# 在 var fields = [ 前插入解析代码：字符串只在这里切一次，NSS/PPE 段转成进度条单元格
+	cat > "$SYS_10.parse" <<'PARSE'
+		var cu     = cpuusage.cpuusage || '';
+		var cuMain = cu.split(' PPE:')[0].trim();
+		var cuRest = cu.indexOf('PPE:') >= 0 ? cu.slice(cu.indexOf('PPE:')) : null;
+		var cuNss = null, cuPpe = null;
+
+		if (cuRest) {
+			var seg = cuRest.split(' NSS:');
+			cuPpe = athFlowCell(seg[0].trim().slice(4).trim());
+			if (seg[1])
+				cuNss = athFlowCell(seg[1].trim());
+		}
+PARSE
+	awk -v f="$SYS_10.parse" '
+		/var fields = \[/ && !done {
+			while ((getline line < f) > 0) print line
+			close(f)
+			done = 1
+		}
+		{ print }
+	' "$SYS_10" > "$SYS_10.tmp" && mv "$SYS_10.tmp" "$SYS_10"
+	rm -f "$SYS_10.parse"
+
+	# CPU 行只显示 USR/SYS；紧跟 NSS、PPE 两行（值已是进度条 DOM），数组最后一项不带尾逗号
 	sed -i "s#_('CPU usage (%)'),[[:space:]]*cpuusage\\.cpuusage#_('CPU usage (%)'),        cuMain,\t\t\t_('NSS'),                cuNss,\t\t\t_('PPE'),                cuPpe#" "$SYS_10"
 
-	echo "10_system.js has been split (CPU + NSS + PPE)!"
+	echo "10_system.js has been split (CPU + NSS/PPE progress bars)!"
 fi
 
 # --- 11. 预置 GeoSite.dat 到 nikki 后端包（编译后镜像自带，免去 mihomo 首次启动下载）---
