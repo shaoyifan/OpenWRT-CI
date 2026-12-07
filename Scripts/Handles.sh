@@ -108,8 +108,8 @@ if [ -f "$SYS_10" ] && ! grep -q "athFlowCell" "$SYS_10"; then
 function athProgressbar(value, max, v4, v6) {
 	var vn = parseInt(value) || 0,
 	    mn = parseInt(max) || 100,
-	    pc = Math.min(100, Math.floor((100 / mn) * vn)),
-	    title = '%s / %s (%d%%)'.format(vn, mn, pc),
+	    pc = Math.min(100, (100 / mn) * vn),
+	    title = '%s / %s (%s%%)'.format(vn, mn, pc.toFixed(1)),
 	    segs = [];
 
 	if (v4 != null && v6 != null && (v4 + v6) > 0) {
@@ -118,7 +118,7 @@ function athProgressbar(value, max, v4, v6) {
 			'style': 'height:100%;width:%.2f%%;background-color:inherit'.format(100 * v4 / (v4 + v6))
 		}));
 		segs.push(E('div', {
-			'style': 'height:100%;width:%.2f%%;background-color:inherit;background-image:repeating-linear-gradient(45deg,rgba(255,255,255,.55) 0 3px,rgba(0,0,0,.16) 3px 6px)'.format(100 * v6 / (v4 + v6))
+			'style': 'height:100%;width:%.2f%%;background-color:rgba(255,255,255,.32);box-shadow:inset 1px 0 0 rgba(0,0,0,.6);background-image:repeating-linear-gradient(45deg,rgba(255,255,255,.9) 0px,rgba(255,255,255,.9) 2px,rgba(0,0,0,.5) 2px,rgba(0,0,0,.5) 4px)'.format(100 * v6 / (v4 + v6))
 		}));
 	}
 
