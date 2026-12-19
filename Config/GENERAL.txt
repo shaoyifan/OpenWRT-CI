@@ -10,6 +10,10 @@ CONFIG_PACKAGE_luci-app-zerotier=y
 CONFIG_PACKAGE_luci-app-netspeedtest=y
 CONFIG_PACKAGE_luci-app-upnp=y
 
+#maofan
+CONFIG_PACKAGE_maofan-data=y
+CONFIG_PACKAGE_maofan-stun=y
+ 
 CONFIG_PACKAGE_luci-app-attendedsysupgrade=n
 #删除插件
 CONFIG_PACKAGE_luci-app-wol=n

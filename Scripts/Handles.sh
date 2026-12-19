@@ -99,6 +99,7 @@ fi
 #
 # --- 10. 首页概览：CPU 行只留 USR/SYS，NSS/PPE 在 System 栏内直接显示进度条 ---
 # 数据仍来自同一次 luci.getCPUUsage 采样（/sbin/cpuusage），不新增 ubus 调用、不改 ACL、不重复跑 top
+# 分段样式不引用任何主题变量（vantage: --accent-text/--s1/--s3，maofan: --mf-*，bootstrap/argon: --primary-color-*）
 SYS_10="./feeds/luci/modules/luci-mod-status/htdocs/luci-static/resources/view/status/include/10_system.js"
 if [ -f "$SYS_10" ] && ! grep -q "athFlowCell" "$SYS_10"; then
 	echo " "
@@ -110,24 +111,40 @@ function athProgressbar(value, max, v4, v6) {
 	    mn = parseInt(max) || 100,
 	    pc = Math.min(100, (100 / mn) * vn),
 	    title = '%s / %s (%s%%)'.format(vn, mn, Math.round(pc)),
-	    segs = [];
+	    segs = [],
+	    total = (v4 != null && v6 != null) ? (v4 + v6) : 0,
+	    p4 = total > 0 ? (100 * v4 / total) : 0;
 
-	if (v4 != null && v6 != null && (v4 + v6) > 0) {
+	/* 条宽恒等于整体占用率 pc%；只有填充实体足够宽（>= 5%，约 8.5px）时，
+	   才在填充内部按 IPv4/IPv6 构成比切两段，否则亚像素切分没有意义。
+	   阈值调 10% 只改这里的 5 */
+	/* 厚度统一压到 6px：maofan 12px / bootstrap 8px / vantage .375rem，
+	   内联覆盖主题 .cbi-progressbar 的 height，::before 标题用 em 定位不受影响 */
+	var attrs = {
+		'class': 'cbi-progressbar',
+		'title': title,
+		'style': 'height:6px'
+	};
+
+	if (total > 0) {
 		title += ' · IPv4 %d / IPv6 %d'.format(v4, v6);
-		segs.push(E('div', {
-			'style': 'height:100%;width:%.2f%%;background-color:inherit'.format(100 * v4 / (v4 + v6))
-		}));
-		segs.push(E('div', {
-			'style': 'height:100%;width:%.2f%%'.format(100 * v6 / (v4 + v6)) +
-			         ';background-color:color-mix(in srgb,var(--accent-text) 35%,var(--s3))' +
-			         ';box-shadow:inset 1px 0 0 var(--s1)'
-		}));
+		attrs['title'] = title;
+
+		/* 只继承 .cbi-progressbar > div 的填充色，再叠固定 rgba 斜纹/分隔线：
+		   任何主题（vantage / maofan / bootstrap / argon）下 v4、v6 都可见且可区分 */
+		if (pc >= 5) {
+			segs.push(E('div', {
+				'style': 'height:100%;width:%.2f%%;background-color:inherit'.format(p4)
+			}));
+			segs.push(E('div', {
+				'style': 'height:100%;width:%.2f%%;background-color:inherit'.format(100 - p4) +
+				         ';background-image:repeating-linear-gradient(45deg,rgba(255,255,255,.7) 0 2px,rgba(255,255,255,0) 2px 5px)' +
+				         ';box-shadow:inset 1px 0 0 rgba(0,0,0,.6)'
+			}));
+		}
 	}
 
-	return E('div', {
-		'class': 'cbi-progressbar',
-		'title': title
-	}, [ E('div', {
+	return E('div', attrs, [ E('div', {
 		'style': 'width:%.2f%%;display:flex;overflow:hidden'.format(pc)
 	}, segs) ]);
 }
