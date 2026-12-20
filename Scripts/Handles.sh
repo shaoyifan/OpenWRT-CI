@@ -121,16 +121,20 @@ function athProgressbar(value, max, a, b, title) {
 	if (!title)
 		title = '%s / %s (%s%%)'.format(value, max, Math.round(pc)) +
 		        (total ? ' · IPv4 %d / IPv6 %d'.format(a, b) : '');
-	if (total && pc >= 0.5)
+	if (total && pc >= 0.5) {
+		/* 不能用 .format()：LuCI 的 format 遇到 height:100% 里的裸 % 会提前终止，
+		   使 %.2f%% 原样输出成无效宽度，分段 div 塌成 0 宽，看起来永远单色 */
+		var w1 = pa.toFixed(2) + '%', w2 = (100 - pa).toFixed(2) + '%';
 		segs = [
-			E('div', { 'style': 'height:100%;width:%.2f%%;background-color:inherit'.format(pa) }),
-			E('div', { 'style': ('height:100%;width:%.2f%%;background-color:inherit;' +
+			E('div', { 'style': 'height:100%;width:' + w1 + ';background-color:inherit' }),
+			E('div', { 'style': 'height:100%;width:' + w2 + ';background-color:inherit;' +
 				'background-image:linear-gradient(rgba(255,255,255,.6),rgba(255,255,255,.6));' +
-				'box-shadow:inset 1px 0 0 rgba(0,0,0,.45)').format(100 - pa) })
+				'box-shadow:inset 1px 0 0 rgba(0,0,0,.45)' })
 		];
+	}
 
 	return E('div', { 'class': 'cbi-progressbar', 'title': title, 'style': 'height:6px' }, [
-		E('div', { 'style': 'width:%.2f%%;display:flex;overflow:hidden'.format(pc) }, segs)
+		E('div', { 'style': 'width:' + pc.toFixed(2) + '%;display:flex;overflow:hidden' }, segs)
 	]);
 }
 
