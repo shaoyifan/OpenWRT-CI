@@ -1,0 +1,167 @@
+--- dashboard.js
++++ dashboard.js
+@@ -2,6 +2,9 @@
+ 'require baseclass';
+ 'require maofan.core as core';
+ 'require maofan.overlays as overlays';
++'require rpc';
++
++var callCPUUsage = rpc.declare({ object: 'luci', method: 'getCPUUsage' });
+ 
+ var VERSION = '1.3.1';
+ var SVG_NS = 'http://www.w3.org/2000/svg';
+@@ -2003,26 +2006,38 @@
+ 			}
+ 		};
+ 
+-		// NAT KPI card with capsule badge + compact refresh button
++		// NSS / PPE flow-table occupancy KPI card (replaces NAT type card)
+ 		var natCard = el('section', 'mf-card mf-kpi');
+-		var natBtn = button('刷新', triggerNat, 'mf-btn mf-btn-xs', 'refresh');
+-		natBtn.title = '重新检测 NAT 类型';
+-		var natTitleEl = el('span', 'mf-kpi-title', 'NAT 类型');
+-		var natHead = add(el('div', 'mf-kpi-head'), [
+-			icon('nat', 'mf-kpi-ico'),
+-			natTitleEl,
+-			natBtn
+-		]);
+-		var natBadge = el('span', 'mf-badge muted', '尚未检测');
+-		var natValWrap = add(el('div', 'mf-kpi-val mf-kpi-badge-wrap'), [natBadge]);
+-		var natNote = el('span', 'mf-note', '等待检测');
+-		var natExtLink = el('a', 'mf-kpi-ext-link', '测 NAT ↗');
+-		natExtLink.href = 'https://mao.fan/mynat';
+-		natExtLink.target = '_blank';
+-		natExtLink.rel = 'noreferrer';
+-		natExtLink.title = '前往 mao.fan/mynat 在线检测 NAT 类型';
+-		var natFoot = add(el('div', 'mf-nat-foot'), [natNote, natExtLink]);
+-		add(natCard, [natHead, natValWrap, natFoot]);
++		var accelHead = add(el('div', 'mf-kpi-head'), [
++			icon('chart', 'mf-kpi-ico'),
++			el('span', 'mf-kpi-title', 'NSS / PPE 占用')
++		]);
++		function makeAccelRow(label) {
++			var lab = el('span', '', label);
++			lab.style.cssText = 'width:30px;font-size:11px;font-weight:650;color:var(--mf-ink)';
++			var num = el('span', '', '—');
++			num.style.cssText = 'flex:1;font-size:11px;font-variant-numeric:tabular-nums;color:var(--mf-muted)';
++			var pct = el('span', 'mf-bar-pct', '—');
++			var segA = el('div', ''), segB = el('div', '');
++			segA.style.cssText = 'height:100%;background-color:inherit';
++			segB.style.cssText = 'height:100%;background-color:inherit;background-image:linear-gradient(rgba(255,255,255,.6),rgba(255,255,255,.6))';
++			var fill = el('div', 'mf-bar-fill mf-bar-down');
++			fill.style.display = 'flex';
++			fill.style.overflow = 'hidden';
++			add(fill, [segA, segB]);
++			var track = add(el('div', 'mf-bar-track'), [fill]);
++			var info = add(el('div', 'mf-bar-row'), [lab, num, pct]);
++			var line = el('div', '');
++			line.style.cssText = 'display:flex;flex-direction:column;gap:4px';
++			add(line, [info, add(el('div', 'mf-bar-row'), [track])]);
++			return { line: line, num: num, pct: pct, fill: fill, track: track, segA: segA, segB: segB };
++		}
++		var accelNss = makeAccelRow('NSS');
++		var accelPpe = makeAccelRow('PPE');
++		var accelBody = el('div', '');
++		accelBody.style.cssText = 'display:flex;flex-direction:column;gap:8px';
++		add(accelBody, [accelNss.line, accelPpe.line]);
++		add(natCard, [accelHead, accelBody]);
+ 
+ 		var metrics = add(el('div', 'mf-metrics'), [
+ 			downCard.card,
+@@ -2417,11 +2432,8 @@
+ 			connMax: connMaxEl,
+ 			connFill: connFill,
+ 			connPct: connPctEl,
+-			natBadge: natBadge,
+-			natNote: natNote,
+-			natBtn: natBtn,
+-			natCard: natCard,
+-			natTitleEl: natTitleEl,
++			accelNss: accelNss,
++			accelPpe: accelPpe,
+ 			portsCard: portsCard,
+ 			portsActivePill: portsActivePill,
+ 			hwPortsRow: hwPortsRow,
+@@ -2891,7 +2903,6 @@
+ 		}
+ 		setText(ui.statusWanText, statusWanText);
+ 		setText(ui.wanIpLabel, isMultiWan ? 'WAN IPv4' : uplink.ipLabel);
+-		setText(ui.natTitleEl, isMultiWan ? 'NAT 类型' : uplink.natTitle);
+ 		setText(ui.statusDevText, (s.clients || []).length + ' 台在线客户端');
+ 		setText(ui.statusUptimeText, '已运行 ' + formatUptime(s.uptime));
+ 
+@@ -2953,39 +2964,27 @@
+ 		ui.connFill.className = 'mf-bar-fill ' + (cPct >= 85 ? 'mf-bar-danger' : (cPct >= 65 ? 'mf-bar-warn' : 'mf-bar-down'));
+ 		setText(ui.connPct, cPct < 1 && cPct > 0 ? cPct.toFixed(1) + '%' : Math.round(cPct) + '%');
+ 
+-		// KPI: NAT badge (unified Chinese labels, no hover tooltip)
+-		var natMap = {
+-			open: { text: '公网直连', cls: 'ok' },
+-			'full-cone': { text: 'NAT1 · 全锥形', cls: 'ok' },
+-			restricted: { text: 'NAT2 · 受限锥形', cls: 'info' },
+-			'port-restricted': { text: 'NAT3 · 端口受限', cls: 'warn' },
+-			symmetric: { text: 'NAT4 · 对称形', cls: 'danger' },
+-			unknown: { text: '无法完整判定', cls: 'muted' }
+-		};
+-		var natInfo;
+-		if (s.nat_running)
+-			natInfo = { text: '检测中…', cls: 'info' };
+-		else if (activeNat && s.time - activeNat.time > 86400)
+-			natInfo = { text: '检测已过期', cls: 'muted' };
+-		else if (activeNat && activeNat.type === 'unknown' && activeNat.error && activeNat.error.indexOf('maofan-stun') >= 0)
+-			natInfo = { text: '需在线检测', cls: 'muted' };
+-		else
+-			natInfo = natMap[(activeNat || {}).type] || { text: '尚未检测', cls: 'muted' };
+-
+-		var longNatBadge = natInfo.text.length >= 16;
+-		ui.natBadge.className = 'mf-badge ' + natInfo.cls + (longNatBadge ? ' is-compact' : '');
+-		setText(ui.natBadge, natInfo.text);
+-		var natScope = isMultiWan ? (activeWan.label || activeWan.name) : uplink.natNote;
+-		var natNote = natScope + ' · ' + (s.nat_running ? '检测中' : ((!activeWan || !activeWan.up) ? '未联网' : '待检测'));
+-		if (activeNat && activeNat.time) {
+-			var ageMin = Math.max(0, Math.floor((s.time - activeNat.time) / 60));
+-			var ageText = ageMin < 1 ? '刚刚' : (ageMin < 60 ? (ageMin + ' 分钟前') : (Math.floor(ageMin / 60) + ' 小时前'));
+-			natNote = natScope + ' · ' + ageText;
+-		}
+-		setText(ui.natNote, natNote);
+-		ui.natBtn.disabled = !!s.nat_running;
+-		ui.natBtn.classList.toggle('is-spinning', !!s.nat_running);
+-		ui.natCard.removeAttribute('title');
++		// KPI: NSS / PPE occupancy — bar width = total usage, deeper/lighter split = IPv4/IPv6
++		function renderAccel(row, name, cu) {
++			var m = new RegExp(name + ':\\s*(\\d+)/(\\d+)\\s*\\(IPv4:\\s*(\\d+)\\s+IPv6:\\s*(\\d+)\\)').exec(cu || '');
++			if (!m) {
++				setText(row.num, '不支持');
++				setText(row.pct, '—');
++				row.fill.style.width = '0%';
++				return;
++			}
++			var used = +m[1], max = +m[2], v4 = +m[3], v6 = +m[4], tot = v4 + v6;
++			var pc = max ? Math.min(100, 100 * used / max) : 0;
++			setText(row.num, used.toLocaleString() + ' / ' + max.toLocaleString());
++			setText(row.pct, (pc < 1 && pc > 0 ? pc.toFixed(1) : Math.round(pc)) + '%');
++			row.fill.style.width = Math.max(pc > 0 ? 2 : 0, pc).toFixed(2) + '%';
++			row.fill.className = 'mf-bar-fill ' + (pc >= 85 ? 'mf-bar-danger' : (pc >= 65 ? 'mf-bar-warn' : 'mf-bar-down'));
++			row.segA.style.width = (tot && pc >= 0.5) ? (100 * v4 / tot).toFixed(2) + '%' : '0%';
++			row.segB.style.width = (tot && pc >= 0.5) ? (100 * v6 / tot).toFixed(2) + '%' : '0%';
++			row.track.title = name + ' ' + used + ' / ' + max + ' (IPv4 ' + v4 + ' / IPv6 ' + v6 + ')';
++		}
++		renderAccel(ui.accelNss, 'NSS', s.cpuusage);
++		renderAccel(ui.accelPpe, 'PPE', s.cpuusage);
+ 
+ 		renderTrafficChart();
+ 
+@@ -3391,6 +3390,13 @@
+ 			var s = await api.snapshot(askHistory);
+ 			if (myEpoch !== settingsEpoch)
+ 				return;
++			s.cpuusage = '';
++			try {
++				var cu = await callCPUUsage();
++				s.cpuusage = (cu && cu.cpuusage) || '';
++			} catch (e) {}
++			if (myEpoch !== settingsEpoch)
++				return;
+ 			if (!s || !s.board || !s.wan)
+ 				throw Error('数据接口不可用');
+ 			errorText = '';

@@ -2,11 +2,9 @@
 # SPDX-License-Identifier: MIT
 # Copyright (C) 2026 VIKINGYFY
 
-FEEDS_PATH="./feeds"
 PACKAGE_PATH="./package"
 
-#修补命令统一入口：FIX <名称> <守卫目录> <命令...>
-#守卫目录不存在时直接跳过，保证在 bash -e 下不中断
+#FIX <名称> <守卫目录> <命令...>：守卫目录不存在则跳过，兼容 bash -e
 FIX() {
 	local NAME=$1
 	local GUARD=$2
@@ -32,10 +30,25 @@ FIX "theme-aurora" "$PACKAGE_PATH/luci-app-aurora-config" find \
 	"$PACKAGE_PATH/luci-app-aurora-config/root/usr/share/aurora/" -type f -name '*.template' -exec sed -i \
 	"s/nav_type '.*'/nav_type 'dropdown'/g; s/struct_radius_base '.*'/struct_radius_base '0.125rem'/g" {} +
 
-#修改vantage进度条标签字体（anothaDev/luci-theme-vantage#52）
-#FIX "theme-vantage" "$PACKAGE_PATH/luci-theme-vantage" sed -i \
-#	-e '/^\/\* progress bars: thin track/,$ { /^\.cbi-progressbar::before {/,/^}/ { s/^[[:space:]]*font: 500 var(--fs-micro)\/1\.2 var(--mono);/\tfont: inherit; line-height: normal;/; } }' \
-#	"$PACKAGE_PATH/luci-theme-vantage/luci-theme-vantage/htdocs/luci-static/vantage/vantage.css"
+#修正maofan主题WAN速率：NSS/PPE硬件加速绕过pppoe-wan等虚拟L3口，改用物理口计数
+MF_DATA="$PACKAGE_PATH/luci-theme-maofan/packages/maofan-data/root/usr/share/maofan"
+FIX "theme-maofan" "$MF_DATA" sed -i \
+	-e 's/let wdev = w.device;/let wdev = w.phys_device ?? w.device;/' \
+	-e 's/let dev = w.device;/let dev = w.phys_device ?? w.device;/' \
+	-e 's/res\.per_dev\[w\.device\]/res.per_dev[w.phys_device ?? w.device]/g' \
+	"$MF_DATA/snapshot.uc" "$MF_DATA/collector.uc"
+
+#maofan首页：曲线线宽走CSS覆盖，NAT卡片改NSS/PPE占用（增量补丁，锚点失配则整体跳过）
+MF_JS="$PACKAGE_PATH/luci-theme-maofan/packages/luci-app-maofan/htdocs/luci-static/resources/maofan/dashboard.js"
+MF_DIR="$(dirname "$MF_JS")"
+MF_PATCH="$(dirname "$0")/patches/luci-app-maofan"
+mf_stroke() {
+	grep -q 'mf-ath-stroke' "$MF_DIR/dashboard.css" || cat "$MF_PATCH/stroke.css" >> "$MF_DIR/dashboard.css"
+	sed -i "s/+ '-19';/+ '-20';/" "$MF_JS"
+}
+mf_patch() { grep -q 'NSS / PPE 占用' "$1" || { patch --batch --forward --dry-run "$1" "$2" && patch --batch --forward --no-backup-if-mismatch "$1" "$2"; }; }
+FIX "theme-maofan-stroke" "$MF_DIR" mf_stroke
+FIX "theme-maofan-card" "$MF_DIR" mf_patch "$MF_JS" "$MF_PATCH/dashboard-card.patch"
 
 #修改mini-diskmanager菜单位置
 FIX "mini-diskmanager" "$PACKAGE_PATH/luci-app-mini-diskmanager" sed -i "s/services/system/g" \
@@ -45,175 +58,39 @@ FIX "mini-diskmanager" "$PACKAGE_PATH/luci-app-mini-diskmanager" sed -i "s/servi
 FIX "natmapt" "$PACKAGE_PATH/luci-app-natmapt" sed -i "s/network/services/g" \
 	"$PACKAGE_PATH/luci-app-natmapt/root/usr/share/luci/menu.d/luci-app-natmap.json"
 
-
-
-
 # 添加并配置 luci-app-athena-led
 ATHENA_LED_DIR="./package/emortal/luci-app-athena-led"
 REPO_URL="https://github.com/shaoyifan/athena-led.git"
 TEMP_DIR="athena_led_temp"
 
-# 彻底清理旧目录和临时目录
 rm -rf "$ATHENA_LED_DIR" "$TEMP_DIR" 2>/dev/null
 
-# 克隆到临时目录
 if git clone -b main --depth=1 "$REPO_URL" "$TEMP_DIR"; then
     echo " "
 
-    # 将子文件夹里的内容移动到目标位置
-    # 假设子文件夹名也是 luci-app-athena-led
     mkdir -p "$ATHENA_LED_DIR"
     cp -r "$TEMP_DIR/luci-app-athena-led/"* "$ATHENA_LED_DIR/"
     rm -rf "$TEMP_DIR"
 
     MAKEFILE_PATH="$ATHENA_LED_DIR/Makefile"
     if [ -f "$MAKEFILE_PATH" ]; then
-        # 移除特定的硬件依赖
         sed -i 's/@TARGET_qualcommax_ipq60xx_DEVICE_jdcloud_re-cs-02//g' "$MAKEFILE_PATH"
         echo "@TARGET_qualcommax_ipq60xx_DEVICE_jdcloud_re-cs-02 remove!"
     fi
 
-    # 再次确认并设置执行权限
-    # 注意：如果子文件夹里路径有变化，请检查这里
     [ -f "$ATHENA_LED_DIR/root/usr/sbin/athena-led" ] && chmod +x "$ATHENA_LED_DIR/root/usr/sbin/athena-led"
     [ -f "$ATHENA_LED_DIR/root/etc/init.d/athena_led" ] && chmod +x "$ATHENA_LED_DIR/root/etc/init.d/athena_led"
 
     echo "luci-app-athena-led has been added and fixed!"
 fi
 
-
-
-#
-## --- 9. 精简 qualcommax 平台 cpuusage 脚本的 NSS 输出 ---
-## 原输出: NSS: load 7% freq 748.8MHz
-## 期望输出: NSS: 7%
-#CPU_USAGE="./target/linux/qualcommax/base-files/sbin/cpuusage"
-#if [ -f "$CPU_USAGE" ]; then
-#	echo " "
-#
-#	# 把 "NSS: load ${nss_load:-N/A} freq ${nss_freq:-N/A}" 简化为 "NSS: ${nss_load:-N/A}"
-#	sed -i 's|NSS: load ${nss_load:-N/A} freq ${nss_freq:-N/A}|NSS: ${nss_load:-N/A}|g' $CPU_USAGE
-#
-#	echo "cpuusage has been fixed!"
-#fi
-#
-# --- 10. 首页概览：CPU/NSS/PPE 三行统一进度条，并全局统一 .cbi-progressbar 厚度与标题字体 ---
-# 数据仍来自同一次 luci.getCPUUsage 采样（/sbin/cpuusage）；样式不引用任何主题变量
+# --- 10. 首页概览：CPU/NSS/PPE 三行统一进度条（整文件覆盖，保留 Settings.sh 的 luciversion 锚点）---
 SYS_10="./feeds/luci/modules/luci-mod-status/htdocs/luci-static/resources/view/status/include/10_system.js"
-if [ -f "$SYS_10" ] && ! grep -q "athFlowCell" "$SYS_10"; then
-	echo " "
+SYS_10_SRC="$(dirname "$0")/patches/luci-mod-status/10_system.js"
+FIX "luci-mod-status" "$(dirname "$SYS_10")" cp -f "$SYS_10_SRC" "$SYS_10"
 
-	# 模块顶层：全局 6px 厚度 + 标题字体继承（内存 / 连接数同样生效）
-	cat > "$SYS_10.helpers" <<'HELPERS'
-var s = document.createElement('style');
-s.textContent = '.cbi-progressbar{height:6px!important}' +
-	'.cbi-progressbar::before{font:inherit!important;font-weight:inherit!important;' +
-	'color:inherit!important;line-height:normal!important;text-shadow:none!important}';
-document.head.appendChild(s);
-
-/* 条宽 = 整体占用率；填充内按 a/b 构成切深主题色 + 淡主题色两段（合计仍为整体占比） */
-function athProgressbar(value, max, a, b, title) {
-	var pc = Math.min(100, 100 * (+value || 0) / (+max || 100)),
-	    total = (a != null && b != null) ? a + b : 0,
-	    pa = total ? 100 * a / total : 0,
-	    segs = [];
-
-	if (!title)
-		title = '%s / %s (%s%%)'.format(value, max, Math.round(pc)) +
-		        (total ? ' · IPv4 %d / IPv6 %d'.format(a, b) : '');
-	if (total && pc >= 0.5) {
-		/* 不能用 .format()：LuCI 的 format 遇到 height:100% 里的裸 % 会提前终止，
-		   使 %.2f%% 原样输出成无效宽度，分段 div 塌成 0 宽，看起来永远单色 */
-		var w1 = pa.toFixed(2) + '%', w2 = (100 - pa).toFixed(2) + '%';
-		segs = [
-			E('div', { 'style': 'height:100%;width:' + w1 + ';background-color:inherit' }),
-			E('div', { 'style': 'height:100%;width:' + w2 + ';background-color:inherit;' +
-				'background-image:linear-gradient(rgba(255,255,255,.6),rgba(255,255,255,.6));' +
-				'box-shadow:inset 1px 0 0 rgba(0,0,0,.45)' })
-		];
-	}
-
-	return E('div', { 'class': 'cbi-progressbar', 'title': title, 'style': 'height:6px' }, [
-		E('div', { 'style': 'width:' + pc.toFixed(2) + '%;display:flex;overflow:hidden' }, segs)
-	]);
-}
-
-function athFlowCell(text) {
-	var m = /(\d+)\s*\/\s*(\d+)(.*)/.exec(text || ''),
-	    p = m && /IPv4:\s*(\d+)\s+IPv6:\s*(\d+)/.exec(m[3]);
-	return m ? athProgressbar(+m[1], +m[2], p ? +p[1] : null, p ? +p[2] : null) : (text || '?');
-}
-
-function athCpuCell(text) {
-	var m = /USR:\s*(\d+)%\s*SYS:\s*(\d+)%/.exec(text || '');
-	return m ? athProgressbar(+m[1] + +m[2], 100, +m[1], +m[2],
-		'%d%% usr   %d%% sys'.format(+m[1], +m[2])) : (text || '?');
-}
-HELPERS
-
-	# var fields = [ 前插入解析：字符串只切一次，NSS/PPE 段转成进度条单元格
-	cat > "$SYS_10.parse" <<'PARSE'
-		var cu = cpuusage.cpuusage || '', i = cu.indexOf('PPE:'),
-		    cuMain = athCpuCell(cu.split(' PPE:')[0].trim()),
-		    seg = i >= 0 ? cu.slice(i).split(' NSS:') : [],
-		    cuPpe = seg[0] ? athFlowCell(seg[0].trim().slice(4).trim()) : null,
-		    cuNss = seg[1] ? athFlowCell(seg[1].trim()) : null;
-PARSE
-
-	# 两个锚点各插入一段；再改 CPU 行标签与值
-	awk -v h="$SYS_10.helpers" -v p="$SYS_10.parse" '
-		function ins(f) { while ((getline line < f) > 0) print line; close(f) }
-		/^return baseclass\.extend\(\{/ && !d1 { ins(h); d1 = 1 }
-		/var fields = \[/ && !d2 { ins(p); d2 = 1 }
-		{ print }
-	' "$SYS_10" > "$SYS_10.tmp" && mv "$SYS_10.tmp" "$SYS_10"
-	rm -f "$SYS_10.helpers" "$SYS_10.parse"
-	sed -i "s#_('CPU usage (%)'),[[:space:]]*cpuusage\\.cpuusage#_('CPU'),        cuMain,\t\t\t_('NSS'),                cuNss,\t\t\t_('PPE'),                cuPpe#" "$SYS_10"
-
-	echo "10_system.js has been split (CPU/NSS/PPE progress bars + global bar style)!"
-fi
-
-# --- 11. 预置 GeoSite.dat 到 nikki 后端包（编译后镜像自带，免去 mihomo 首次启动下载）---
-# 源：Scripts/patches/nikki/GeoSite.dat（你自己放进去的文件，文件名大小写保留）
-# 目标：nikki/files/run/GeoSite.dat → ipk install 时释放到镜像 /etc/nikki/run/GeoSite.dat
-# 关键修正：GeoSite.dat 不是 luci-app-nikki（纯前端包）的事，是 nikki 后端包 + mihomo 内核的事
-# 门控：Config 里未启用 luci-app-nikki=y 时直接跳过（feeds 里有包 ≠ 会进镜像）
-GEOSITE_SRC="$(dirname "$0")/patches/nikki/GeoSite.dat"
-GEOSITE_NAME="$(basename "$GEOSITE_SRC")"
-# 精确锁定 nikki 后端包：grep PKG_NAME:=nikki 排除 luci-app-nikki 干扰
-NIKKI_PKG=$(find ./feeds/luci/applications ./feeds/packages ./package -maxdepth 6 -name "Makefile" 2>/dev/null | xargs grep -l "^PKG_NAME:=nikki$" 2>/dev/null | head -1 | xargs dirname)
-
-if ! grep -qs "^CONFIG_PACKAGE_luci-app-nikki=y" ./Config/*.txt; then
-	echo " "
-	echo "[skip] luci-app-nikki not enabled in Config - skipping GeoSite preinstall"
-elif [ -f "$GEOSITE_SRC" ] && [ -n "$NIKKI_PKG" ]; then
-	echo " "
-
-	# 1. 把 GeoSite.dat 放进 nikki/files/run/（保留原文件名大小写）
-	mkdir -p "$NIKKI_PKG/files/run"
-	cp -f "$GEOSITE_SRC" "$NIKKI_PKG/files/run/$GEOSITE_NAME"
-
-	# 2. patch nikki/Makefile 加 install 行（幂等：grep 查 INSTALL_DATA 行已存在则跳过）
-	#    匹配 nikki/Makefile 里 `$(INSTALL_DIR) $(1)/etc/nikki/run` 那行后插入
-	if ! grep -q "files/run/$GEOSITE_NAME" "$NIKKI_PKG/Makefile"; then
-		sed -i "/^\t\$(INSTALL_DIR) \$(1)\/etc\/nikki\/run$/a\\\t\$(INSTALL_DATA) \$(CURDIR)\/files\/run\/$GEOSITE_NAME \$(1)\/etc\/nikki\/run\/$GEOSITE_NAME" "$NIKKI_PKG/Makefile"
-	fi
-
-	echo "GeoSite.dat has been placed into nikki package!"
-elif [ ! -f "$GEOSITE_SRC" ]; then
-	echo " "
-	echo "[skip] GeoSite.dat not found at $GEOSITE_SRC - put your file there to enable preinstall"
-elif [ -z "$NIKKI_PKG" ]; then
-	echo " "
-	echo "[skip] nikki backend package not found in feeds/package - skipping GeoSite preinstall"
-fi
-
-# --- 12. 拉取 honk main 源码并钉版本（官方 openwrt-packages 配方要求源码预置在 honk/src）---
-# 背景：daeuniverse/openwrt-packages 的 honk 包不带源码，Build/Prepare 硬性要求 honk/src
-#       存在，缺失直接 exit 1；版本默认钉 v0.1.0-beta.6，但 PKG_VERSION/HONK_GIT_TAG 可覆盖。
-# 做法：clone honk main HEAD 进 src，把 HONK_GIT_TAG 钉成 main-<commit>，
-#       面板的"构建"哈希来自源码 checkout（git rev-parse HEAD），如实反映实际构建的代码。
-#       工具链（rustup stable/nightly + bpf-linker）由 prepare-honk-toolchain.sh 在 workflow 中准备。
+# --- 12. honk：官方配方要求源码预置在 honk/src，clone main 并把 HONK_GIT_TAG 钉到实际 commit ---
+# 工具链（rustup stable/nightly + bpf-linker）由 prepare-honk-toolchain.sh 在 workflow 中准备
 HONK_PKG="$PACKAGE_PATH/openwrt-packages/honk"
 
 if [ ! -f "$HONK_PKG/Makefile" ]; then
@@ -241,8 +118,7 @@ else
 
 	HONK_COMMIT=$(git -C "$HONK_PKG/src" rev-parse --short=7 HEAD 2>/dev/null || true)
 	if [ -n "$HONK_COMMIT" ]; then
-		# 只覆盖 HONK_GIT_TAG（进 GITHUB_REF，面板显示的版本字符串），不动 PKG_VERSION，
-		# 避免 apk 对版本号的语法校验被自定义字符串绊住
+		# 只覆盖 HONK_GIT_TAG（进 GITHUB_REF），不动 PKG_VERSION 以免 apk 版本语法校验失败
 		sed -i "s/^HONK_GIT_TAG:=.*/HONK_GIT_TAG:=main-${HONK_COMMIT}/" "$HONK_PKG/Makefile"
 		echo "honk source pinned to main@${HONK_COMMIT}!"
 	else
@@ -250,12 +126,7 @@ else
 	fi
 fi
 
-# --- 13. honk 密钥文件 auth.dae 加入 sysupgrade 保留列表 ---
-# 背景：config.dae 的 experimental.native_api/clash_api 里出现 secret: 后，honk 把该文件
-#       标记为含凭据、doona 拒绝写回，secret 须拆进 include 引用的 /etc/honk/auth.dae；
-#       但 honk 包 conffiles 只含 /etc/config/honk 与 /etc/honk/config.dae，keep.d 只保
-#       /etc/honk/data/，手工新建的 auth.dae 保留配置刷机必丢。这里把路径写进 base-files
-#       的 /etc/sysupgrade.conf（该文件在 owrt 里只是注释模板，覆盖安全；写法幂等）。
+# --- 13. honk 凭据 /etc/honk/auth.dae 加入 sysupgrade 保留列表（写法幂等）---
 SYS_CONF="./package/base-files/files/etc/sysupgrade.conf"
 if [ -f "$SYS_CONF" ]; then
 	echo " "
