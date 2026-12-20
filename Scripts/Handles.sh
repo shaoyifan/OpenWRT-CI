@@ -97,110 +97,76 @@ fi
 #	echo "cpuusage has been fixed!"
 #fi
 #
-# --- 10. 首页概览：CPU 行只留 USR/SYS，NSS/PPE 在 System 栏内直接显示进度条 ---
-# 数据仍来自同一次 luci.getCPUUsage 采样（/sbin/cpuusage），不新增 ubus 调用、不改 ACL、不重复跑 top
-# 分段样式不引用任何主题变量（vantage: --accent-text/--s1/--s3，maofan: --mf-*，bootstrap/argon: --primary-color-*）
+# --- 10. 首页概览：CPU/NSS/PPE 三行统一进度条，并全局统一 .cbi-progressbar 厚度与标题字体 ---
+# 数据仍来自同一次 luci.getCPUUsage 采样（/sbin/cpuusage）；样式不引用任何主题变量
 SYS_10="./feeds/luci/modules/luci-mod-status/htdocs/luci-static/resources/view/status/include/10_system.js"
 if [ -f "$SYS_10" ] && ! grep -q "athFlowCell" "$SYS_10"; then
 	echo " "
 
-	# 模块顶层：与 20_memory.js / 30_network.js 同款 cbi-progressbar
+	# 模块顶层：全局 6px 厚度 + 标题字体继承（内存 / 连接数同样生效）
 	cat > "$SYS_10.helpers" <<'HELPERS'
-function athProgressbar(value, max, v4, v6) {
-	var vn = parseInt(value) || 0,
-	    mn = parseInt(max) || 100,
-	    pc = Math.min(100, (100 / mn) * vn),
-	    title = '%s / %s (%s%%)'.format(vn, mn, Math.round(pc)),
-	    segs = [],
-	    total = (v4 != null && v6 != null) ? (v4 + v6) : 0,
-	    p4 = total > 0 ? (100 * v4 / total) : 0;
+var s = document.createElement('style');
+s.textContent = '.cbi-progressbar{height:6px!important}' +
+	'.cbi-progressbar::before{font:inherit!important;font-weight:inherit!important;' +
+	'color:inherit!important;line-height:normal!important;text-shadow:none!important}';
+document.head.appendChild(s);
 
-	/* 条宽恒等于整体占用率 pc%；只有填充实体足够宽（>= 5%，约 8.5px）时，
-	   才在填充内部按 IPv4/IPv6 构成比切两段，否则亚像素切分没有意义。
-	   阈值调 10% 只改这里的 5 */
-	/* 厚度统一压到 6px：maofan 12px / bootstrap 8px / vantage .375rem，
-	   内联覆盖主题 .cbi-progressbar 的 height，::before 标题用 em 定位不受影响 */
-	var attrs = {
-		'class': 'cbi-progressbar',
-		'title': title,
-		'style': 'height:6px'
-	};
+/* 条宽 = 整体占用率；填充内按 a/b 构成切深主题色 + 淡主题色两段（合计仍为整体占比） */
+function athProgressbar(value, max, a, b, title) {
+	var pc = Math.min(100, 100 * (+value || 0) / (+max || 100)),
+	    total = (a != null && b != null) ? a + b : 0,
+	    pa = total ? 100 * a / total : 0,
+	    segs = [];
 
-	if (total > 0) {
-		title += ' · IPv4 %d / IPv6 %d'.format(v4, v6);
-		attrs['title'] = title;
+	if (!title)
+		title = '%s / %s (%s%%)'.format(value, max, Math.round(pc)) +
+		        (total ? ' · IPv4 %d / IPv6 %d'.format(a, b) : '');
+	if (total && pc >= 0.5)
+		segs = [
+			E('div', { 'style': 'height:100%;width:%.2f%%;background-color:inherit'.format(pa) }),
+			E('div', { 'style': ('height:100%;width:%.2f%%;background-color:inherit;' +
+				'background-image:linear-gradient(rgba(255,255,255,.6),rgba(255,255,255,.6));' +
+				'box-shadow:inset 1px 0 0 rgba(0,0,0,.45)').format(100 - pa) })
+		];
 
-		/* 只继承 .cbi-progressbar > div 的填充色，再叠固定 rgba 斜纹/分隔线：
-		   任何主题（vantage / maofan / bootstrap / argon）下 v4、v6 都可见且可区分 */
-		if (pc >= 5) {
-			segs.push(E('div', {
-				'style': 'height:100%;width:%.2f%%;background-color:inherit'.format(p4)
-			}));
-			segs.push(E('div', {
-				'style': 'height:100%;width:%.2f%%;background-color:inherit'.format(100 - p4) +
-				         ';background-image:repeating-linear-gradient(45deg,rgba(255,255,255,.7) 0 2px,rgba(255,255,255,0) 2px 5px)' +
-				         ';box-shadow:inset 1px 0 0 rgba(0,0,0,.6)'
-			}));
-		}
-	}
-
-	return E('div', attrs, [ E('div', {
-		'style': 'width:%.2f%%;display:flex;overflow:hidden'.format(pc)
-	}, segs) ]);
+	return E('div', { 'class': 'cbi-progressbar', 'title': title, 'style': 'height:6px' }, [
+		E('div', { 'style': 'width:%.2f%%;display:flex;overflow:hidden'.format(pc) }, segs)
+	]);
 }
 
 function athFlowCell(text) {
-	var m = /(\d+)\s*\/\s*(\d+)(.*)/.exec(text || '');
-
-	if (!m)
-		return text || '?';
-
-	var p = /IPv4:\s*(\d+)\s+IPv6:\s*(\d+)/.exec(m[3] || ''),
-	    v4 = p ? +p[1] : null,
-	    v6 = p ? +p[2] : null;
-
-	return athProgressbar(+m[1], +m[2], v4, v6);
+	var m = /(\d+)\s*\/\s*(\d+)(.*)/.exec(text || ''),
+	    p = m && /IPv4:\s*(\d+)\s+IPv6:\s*(\d+)/.exec(m[3]);
+	return m ? athProgressbar(+m[1], +m[2], p ? +p[1] : null, p ? +p[2] : null) : (text || '?');
 }
 
+function athCpuCell(text) {
+	var m = /USR:\s*(\d+)%\s*SYS:\s*(\d+)%/.exec(text || '');
+	return m ? athProgressbar(+m[1] + +m[2], 100, +m[1], +m[2],
+		'%d%% usr   %d%% sys'.format(+m[1], +m[2])) : (text || '?');
+}
 HELPERS
-	awk -v f="$SYS_10.helpers" '
-		/^return baseclass\.extend\(\{/ && !done {
-			while ((getline line < f) > 0) print line
-			close(f)
-			done = 1
-		}
-		{ print }
-	' "$SYS_10" > "$SYS_10.tmp" && mv "$SYS_10.tmp" "$SYS_10"
-	rm -f "$SYS_10.helpers"
 
-	# 在 var fields = [ 前插入解析代码：字符串只在这里切一次，NSS/PPE 段转成进度条单元格
+	# var fields = [ 前插入解析：字符串只切一次，NSS/PPE 段转成进度条单元格
 	cat > "$SYS_10.parse" <<'PARSE'
-		var cu     = cpuusage.cpuusage || '';
-		var cuMain = cu.split(' PPE:')[0].trim();
-		var cuRest = cu.indexOf('PPE:') >= 0 ? cu.slice(cu.indexOf('PPE:')) : null;
-		var cuNss = null, cuPpe = null;
-
-		if (cuRest) {
-			var seg = cuRest.split(' NSS:');
-			cuPpe = athFlowCell(seg[0].trim().slice(4).trim());
-			if (seg[1])
-				cuNss = athFlowCell(seg[1].trim());
-		}
+		var cu = cpuusage.cpuusage || '', i = cu.indexOf('PPE:'),
+		    cuMain = athCpuCell(cu.split(' PPE:')[0].trim()),
+		    seg = i >= 0 ? cu.slice(i).split(' NSS:') : [],
+		    cuPpe = seg[0] ? athFlowCell(seg[0].trim().slice(4).trim()) : null,
+		    cuNss = seg[1] ? athFlowCell(seg[1].trim()) : null;
 PARSE
-	awk -v f="$SYS_10.parse" '
-		/var fields = \[/ && !done {
-			while ((getline line < f) > 0) print line
-			close(f)
-			done = 1
-		}
+
+	# 两个锚点各插入一段；再改 CPU 行标签与值
+	awk -v h="$SYS_10.helpers" -v p="$SYS_10.parse" '
+		function ins(f) { while ((getline line < f) > 0) print line; close(f) }
+		/^return baseclass\.extend\(\{/ && !d1 { ins(h); d1 = 1 }
+		/var fields = \[/ && !d2 { ins(p); d2 = 1 }
 		{ print }
 	' "$SYS_10" > "$SYS_10.tmp" && mv "$SYS_10.tmp" "$SYS_10"
-	rm -f "$SYS_10.parse"
+	rm -f "$SYS_10.helpers" "$SYS_10.parse"
+	sed -i "s#_('CPU usage (%)'),[[:space:]]*cpuusage\\.cpuusage#_('CPU'),        cuMain,\t\t\t_('NSS'),                cuNss,\t\t\t_('PPE'),                cuPpe#" "$SYS_10"
 
-	# CPU 行只显示 USR/SYS；紧跟 NSS、PPE 两行（值已是进度条 DOM），数组最后一项不带尾逗号
-	sed -i "s#_('CPU usage (%)'),[[:space:]]*cpuusage\\.cpuusage#_('CPU usage (%)'),        cuMain,\t\t\t_('NSS'),                cuNss,\t\t\t_('PPE'),                cuPpe#" "$SYS_10"
-
-	echo "10_system.js has been split (CPU + NSS/PPE progress bars)!"
+	echo "10_system.js has been split (CPU/NSS/PPE progress bars + global bar style)!"
 fi
 
 # --- 11. 预置 GeoSite.dat 到 nikki 后端包（编译后镜像自带，免去 mihomo 首次启动下载）---
