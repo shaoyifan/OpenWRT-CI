@@ -30,21 +30,12 @@ FIX "theme-aurora" "$PACKAGE_PATH/luci-app-aurora-config" find \
 	"$PACKAGE_PATH/luci-app-aurora-config/root/usr/share/aurora/" -type f -name '*.template' -exec sed -i \
 	"s/nav_type '.*'/nav_type 'dropdown'/g; s/struct_radius_base '.*'/struct_radius_base '0.125rem'/g" {} +
 
-#修正maofan主题WAN速率：NSS/PPE硬件加速绕过pppoe-wan等虚拟L3口，改用物理口计数
-MF_DATA="$PACKAGE_PATH/luci-theme-maofan/packages/maofan-data/root/usr/share/maofan"
-FIX "theme-maofan" "$MF_DATA" sed -i \
-	-e 's/let wdev = w.device;/let wdev = w.phys_device ?? w.device;/' \
-	-e 's/let dev = w.device;/let dev = w.phys_device ?? w.device;/' \
-	-e 's/res\.per_dev\[w\.device\]/res.per_dev[w.phys_device ?? w.device]/g' \
-	"$MF_DATA/snapshot.uc" "$MF_DATA/collector.uc"
-
 #maofan首页：曲线线宽走CSS覆盖，NAT卡片改NSS/PPE占用（增量补丁，锚点失配则整体跳过）
 MF_JS="$PACKAGE_PATH/luci-theme-maofan/packages/luci-app-maofan/htdocs/luci-static/resources/maofan/dashboard.js"
 MF_DIR="$(dirname "$MF_JS")"
 MF_PATCH="$(dirname "$0")/patches/luci-app-maofan"
 mf_stroke() {
 	grep -q 'mf-ath-stroke' "$MF_DIR/dashboard.css" || cat "$MF_PATCH/stroke.css" >> "$MF_DIR/dashboard.css"
-	sed -i "s/+ '-19';/+ '-20';/" "$MF_JS"
 }
 mf_patch() { grep -q 'NSS / PPE 占用' "$1" || { patch --batch --forward --dry-run "$1" "$2" && patch --batch --forward --no-backup-if-mismatch "$1" "$2"; }; }
 FIX "theme-maofan-stroke" "$MF_DIR" mf_stroke

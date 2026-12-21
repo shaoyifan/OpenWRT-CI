@@ -1,6 +1,6 @@
 --- dashboard.js
 +++ dashboard.js
-@@ -2,6 +2,9 @@
+@@ -2,4 +2,7 @@
  'require baseclass';
  'require maofan.core as core';
  'require maofan.overlays as overlays';
@@ -8,8 +8,6 @@
 +
 +var callCPUUsage = rpc.declare({ object: 'luci', method: 'getCPUUsage' });
  
- var VERSION = '1.3.1';
- var SVG_NS = 'http://www.w3.org/2000/svg';
 @@ -2003,26 +2006,38 @@
  			}
  		};
