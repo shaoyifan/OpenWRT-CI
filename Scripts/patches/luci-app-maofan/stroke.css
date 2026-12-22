@@ -1,6 +1,6 @@
 /* mf-ath-stroke: 覆盖 JS 写入的 SVG presentation attribute，上游改 JS 数值也生效 */
-/* 实时速率曲线（与今日/7 天共用 .mf-chart-svg，靠 aria-label 区分） */
-.mf-chart-svg[aria-label*="上下行流量曲线"] path[stroke] { stroke-width: 1.5; }
+/* 实时 / 今日 / 7 天共用同一 .mf-chart-svg，仅 aria-label 随模式变化，故不限定 label */
+.mf-chart-svg path[stroke] { stroke-width: 1.5; }
 /* 单设备 sparkline：数据线 + 空数据占位线 */
 .mf-spark path[stroke] { stroke-width: 1.2; }
 .mf-spark line[stroke] { stroke-width: 1; }
