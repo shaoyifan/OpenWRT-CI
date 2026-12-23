@@ -4,21 +4,13 @@
 
 set -euo pipefail
 
-RUST_FEED="$PWD/feeds/packages/lang/rust"
-RUST_MAKEFILE="$RUST_FEED/Makefile"
-SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-REPORT_DIR="${GITHUB_WORKSPACE:-$PWD}/build-reports"
-mkdir -p "$REPORT_DIR"
+# 上游已把 Rust 从 feeds/packages/lang/rust 提升为主仓库 tools/rust，
+# 并在 toolchain/Config.in 原生支持"使用宿主 Rust 工具链"；不再需要注入 Makefile。
+RUST_VALUES="$PWD/include/rust-values.mk"
+test -f "$RUST_VALUES"
+RUST_VERSION=$(sed -n 's/^RUST_VERSION:=//p' "$RUST_VALUES" | head -n 1)
+test -n "$RUST_VERSION"
 
-# Ask the feed for its target triple so CI and OpenWrt use the same mapping.
-RUST_TARGET=$(make --no-print-directory -s -f - TOPDIR="$PWD" ci-rust-target <<'MAKE'
-include $(TOPDIR)/rules.mk
-include $(TOPDIR)/feeds/packages/lang/rust/rust-values.mk
-.PHONY: ci-rust-target
-ci-rust-target:
-	@printf '%s\n' '$(RUSTC_TARGET_ARCH)'
-MAKE
-)
 RUSTUP_BIN=$(command -v rustup || true)
 if [ -z "$RUSTUP_BIN" ]; then
 	for candidate in "$HOME/.cargo/bin/rustup" /usr/bin/rustup; do
@@ -31,25 +23,34 @@ if [ -z "$RUSTUP_BIN" ]; then
 fi
 PATH="$(dirname "$RUSTUP_BIN"):$PATH"
 export PATH
-RUST_TOOLCHAIN=$(rustup show active-toolchain | awk '{print $1}')
-printf 'Rust toolchain: %s\nRust target: %s\n' "$RUST_TOOLCHAIN" "$RUST_TARGET" | tee "$REPORT_DIR/rust-toolchain.txt"
 
-rustup target add --toolchain "$RUST_TOOLCHAIN" "$RUST_TARGET"
-RUST_ROOT=$(rustup run "$RUST_TOOLCHAIN" rustc --print sysroot)
-test -d "$RUST_ROOT/lib/rustlib/$RUST_TARGET/lib"
-for tool in cargo rustc rustdoc; do
-	test -x "$RUST_ROOT/bin/$tool"
-done
+# tools/rust/Makefile 的 Host/Prepare/Toolchain 要求宿主 rustc 版本严格等于 RUST_VERSION
+rustup toolchain install "$RUST_VERSION" --profile minimal
+RUST_ROOT=$(rustup run "$RUST_VERSION" rustc --print sysroot)
+test -x "$RUST_ROOT/bin/rustc"
+test -x "$RUST_ROOT/bin/cargo"
+HOST_RUST_VERSION=$("$RUST_ROOT/bin/rustc" --version | cut -d' ' -f2)
+if [ "$HOST_RUST_VERSION" != "$RUST_VERSION" ]; then
+	echo "host rustc $HOST_RUST_VERSION != OpenWrt RUST_VERSION $RUST_VERSION" >&2
+	exit 1
+fi
 
-# Replace the source bootstrap before OpenWrt expands its host build rules.
+# 让 OpenWrt 直接使用该工具链；make defconfig 会 select USE_RUST_HOST / USE_RUST_TOOLCHAIN
+sed -i -E '/CONFIG_RUST_TOOLCHAIN_(NONE|BUILD|PREBUILT|HOST)(=y| is not set)/d; /^CONFIG_RUST_TOOLCHAIN_HOST_PATH=/d' .config
 {
-	printf 'CI_RUST_ROOT:=%s\n' "$RUST_ROOT"
-	cat "$SCRIPT_DIR/rust-prebuilt.mk"
-} > "$RUST_FEED/ci-prebuilt.mk"
-# shellcheck disable=SC2016 # Match the literal Make expression.
-sed -i '/^include \.\/ci-prebuilt.mk$/d; /^$(eval $(call HostBuild))$/i include ./ci-prebuilt.mk' "$RUST_MAKEFILE"
-grep -Fxq 'include ./ci-prebuilt.mk' "$RUST_MAKEFILE"
+	printf 'CONFIG_RUST_TOOLCHAINOPTS=y\n'
+	printf 'CONFIG_RUST_TOOLCHAIN_HOST=y\n'
+	printf 'CONFIG_RUST_TOOLCHAIN_HOST_PATH="%s"\n' "$RUST_ROOT"
+} >> .config
+make defconfig
+grep -Fxq 'CONFIG_USE_RUST_HOST=y' .config || { echo "CONFIG_USE_RUST_HOST not enabled by defconfig" >&2; exit 1; }
+grep -Fxq 'CONFIG_USE_RUST_TOOLCHAIN=y' .config || { echo "CONFIG_USE_RUST_TOOLCHAIN not enabled by defconfig" >&2; exit 1; }
 
-"$RUST_ROOT/bin/rustc" --version | tee -a "$REPORT_DIR/rust-toolchain.txt"
-echo "Using runner Rust $RUST_TOOLCHAIN for $RUST_TARGET" | tee -a "$REPORT_DIR/rust-toolchain.txt"
-sha256sum "$RUST_MAKEFILE" >> "$REPORT_DIR/rust-toolchain.txt"
+REPORT_DIR="${GITHUB_WORKSPACE:-$PWD}/build-reports"
+mkdir -p "$REPORT_DIR"
+{
+	printf 'Rust toolchain: %s\n' "$RUST_VERSION"
+	printf 'Host Rust prefix: %s\n' "$RUST_ROOT"
+	"$RUST_ROOT/bin/rustc" --version
+} | tee "$REPORT_DIR/rust-toolchain.txt"
+echo "Using runner Rust $RUST_VERSION for OpenWrt tools/rust (host mode)"
