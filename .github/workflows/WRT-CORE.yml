@@ -222,8 +222,11 @@ jobs:
           cd ./wrt/
 
           mkdir -p $GITHUB_WORKSPACE/build-reports
-          make -j$(nproc) BUILD_TIME_LOG="$GITHUB_WORKSPACE/build-reports/parallel.tsv" || \
-            make -j1 V=s BUILD_TIME_LOG="$GITHUB_WORKSPACE/build-reports/serial.tsv"
+          set -o pipefail
+          make -j$(nproc) BUILD_TIME_LOG="$GITHUB_WORKSPACE/build-reports/parallel.tsv" 2>&1 |
+            tee $GITHUB_WORKSPACE/build-reports/parallel.log || \
+            make -j1 V=s BUILD_TIME_LOG="$GITHUB_WORKSPACE/build-reports/serial.tsv" 2>&1 |
+            tee $GITHUB_WORKSPACE/build-reports/serial.log
 
       - name: Collect Build Reports
         if: ${{ !inputs.WRT_TEST && always() }}

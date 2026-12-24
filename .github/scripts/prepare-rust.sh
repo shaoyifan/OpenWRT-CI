@@ -4,8 +4,15 @@
 
 set -euo pipefail
 
-# 上游已把 Rust 从 feeds/packages/lang/rust 提升为主仓库 tools/rust，
-# 并在 toolchain/Config.in 原生支持"使用宿主 Rust 工具链"；不再需要注入 Makefile。
+# 上游已把 Rust 从 feeds/packages/lang/rust 提升为主仓库 tools/rust。
+# 只有确实有包 select CONFIG_USE_RUST_TOOLCHAIN 时才需要准备宿主 Rust 并构建
+# tools/rust + libstd-rust；本项目的 honk 自带 rustup 工具链，不需要这一整套。
+make defconfig
+if ! grep -Fxq 'CONFIG_USE_RUST_TOOLCHAIN=y' .config; then
+	echo "No package needs the OpenWrt Rust toolchain - skipping tools/rust"
+	exit 0
+fi
+
 RUST_VALUES="$PWD/include/rust-values.mk"
 test -f "$RUST_VALUES"
 RUST_VERSION=$(sed -n 's/^RUST_VERSION:=//p' "$RUST_VALUES" | head -n 1)

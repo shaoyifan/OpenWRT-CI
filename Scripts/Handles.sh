@@ -80,7 +80,9 @@ SYS_10="./feeds/luci/modules/luci-mod-status/htdocs/luci-static/resources/view/s
 SYS_10_SRC="$(dirname "$0")/patches/luci-mod-status/10_system.js"
 FIX "luci-mod-status" "$(dirname "$SYS_10")" cp -f "$SYS_10_SRC" "$SYS_10"
 
-# --- 12. honk：官方配方要求源码预置在 honk/src，clone main 并把 HONK_GIT_TAG 钉到实际 commit ---
+# --- 12. honk：官方配方要求源码预置在 honk/src，按 Makefile 钉的 release tag checkout ---
+# 官方 CI 是 fetch-depth=0 + tag，build.rs 的 git describe 与 GITHUB_REF 都依赖它；
+# 不再 clone main HEAD 并改写 HONK_GIT_TAG，源码与嵌入版本串始终一致。
 # 工具链（rustup stable/nightly + bpf-linker）由 prepare-honk-toolchain.sh 在 workflow 中准备
 HONK_PKG="$PACKAGE_PATH/openwrt-packages/honk"
 
@@ -92,28 +94,20 @@ elif ! grep -qs "^CONFIG_PACKAGE_luci-app-honk=y" ./Config/*.txt "${GITHUB_WORKS
 	echo "[skip] honk not enabled in any config - skipping honk source checkout"
 else
 	echo " "
+	HONK_TAG=$(sed -n 's/^HONK_GIT_TAG:=.*,\([^),]*\))$/\1/p' "$HONK_PKG/Makefile" | head -n 1)
+	: "${HONK_TAG:=v0.1.0-beta.8}"
 
 	if [ -d "$HONK_PKG/src/.git" ]; then
-		# 重跑场景：更新到当前 main HEAD
-		if git -C "$HONK_PKG/src" fetch --depth=1 origin main -q &&
-			git -C "$HONK_PKG/src" reset --hard -q FETCH_HEAD; then
-			echo "honk source updated to current main!"
+		if git -C "$HONK_PKG/src" fetch --depth=1 --force -q origin "+refs/tags/$HONK_TAG:refs/tags/$HONK_TAG" &&
+			git -C "$HONK_PKG/src" reset --hard -q "$HONK_TAG^{commit}"; then
+			echo "honk source updated to $HONK_TAG!"
 		else
 			echo "[warn] honk source update failed - keeping existing checkout"
 		fi
-	elif git clone --depth=1 --branch main https://github.com/daeuniverse/honk "$HONK_PKG/src"; then
-		echo "honk source cloned from main!"
+	elif git clone --depth=1 --branch "$HONK_TAG" https://github.com/daeuniverse/honk "$HONK_PKG/src"; then
+		echo "honk source cloned from $HONK_TAG!"
 	else
 		echo "[warn] honk source clone failed - build will fail with 'the source tree is missing'"
-	fi
-
-	HONK_COMMIT=$(git -C "$HONK_PKG/src" rev-parse --short=7 HEAD 2>/dev/null || true)
-	if [ -n "$HONK_COMMIT" ]; then
-		# 只覆盖 HONK_GIT_TAG（进 GITHUB_REF），不动 PKG_VERSION 以免 apk 版本语法校验失败
-		sed -i "s/^HONK_GIT_TAG:=.*/HONK_GIT_TAG:=main-${HONK_COMMIT}/" "$HONK_PKG/Makefile"
-		echo "honk source pinned to main@${HONK_COMMIT}!"
-	else
-		echo "[warn] cannot resolve honk commit - Makefile left at default v0.1.0-beta.6 pin"
 	fi
 fi
 

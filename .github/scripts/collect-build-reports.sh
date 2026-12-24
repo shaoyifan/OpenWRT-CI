@@ -55,3 +55,11 @@ if [ -x ./staging_dir/hostpkg/bin/python3 ]; then
 		'import sys, sysconfig; print(sys.executable); print(sys.version); print(sysconfig.get_config_var("CONFIG_ARGS"))' \
 		> "$REPORT_DIR/python-after-build.txt"
 fi
+
+# 失败时把真正的报错行摘出来，免得在上万行编译日志里翻
+BUILD_LOG="$REPORT_DIR/serial.log"
+[ -f "$BUILD_LOG" ] || BUILD_LOG="$REPORT_DIR/parallel.log"
+if [ -f "$BUILD_LOG" ]; then
+	grep -nE 'honk:|ERROR:|error:|failed to build|No such file|Killed|out of memory' "$BUILD_LOG" |
+		tail -80 > "$REPORT_DIR/error-summary.txt" || true
+fi
