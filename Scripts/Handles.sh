@@ -53,59 +53,34 @@ FIX "mini-diskmanager" "$PACKAGE_PATH/luci-app-mini-diskmanager" sed -i "s/servi
 NATMAPT_FILE="$PACKAGE_PATH/luci-app-natmapt/root/usr/share/luci/menu.d/luci-app-natmap.json"
 FIX "natmapt" "$NATMAPT_FILE" sed -i "s/network/services/g" "$NATMAPT_FILE"
 
-# 添加并配置 luci-app-athena-led
-ATHENA_LED_DIR="./package/emortal/luci-app-athena-led"
-REPO_URL="https://github.com/shaoyifan/athena-led.git"
-TEMP_DIR="athena_led_temp"
-
-rm -rf "$ATHENA_LED_DIR" "$TEMP_DIR" 2>/dev/null
-
-if git clone -b main --depth=1 "$REPO_URL" "$TEMP_DIR"; then
-    echo " "
-
-    mkdir -p "$ATHENA_LED_DIR"
-    cp -r "$TEMP_DIR/luci-app-athena-led/"* "$ATHENA_LED_DIR/"
-    rm -rf "$TEMP_DIR"
-
-    MAKEFILE_PATH="$ATHENA_LED_DIR/Makefile"
-    if [ -f "$MAKEFILE_PATH" ]; then
-        sed -i 's/@TARGET_qualcommax_ipq60xx_DEVICE_jdcloud_re-cs-02//g' "$MAKEFILE_PATH"
-        echo "@TARGET_qualcommax_ipq60xx_DEVICE_jdcloud_re-cs-02 remove!"
-    fi
-
-    [ -f "$ATHENA_LED_DIR/root/usr/sbin/athena-led" ] && chmod +x "$ATHENA_LED_DIR/root/usr/sbin/athena-led"
-    [ -f "$ATHENA_LED_DIR/root/etc/init.d/athena_led" ] && chmod +x "$ATHENA_LED_DIR/root/etc/init.d/athena_led"
-
-    echo "luci-app-athena-led has been added and fixed!"
-fi
-
-# --- 10. 首页概览：CPU/NSS/PPE 三行统一进度条（整文件覆盖，保留 Settings.sh 的 luciversion 锚点）---
-SYS_10="./feeds/luci/modules/luci-mod-status/htdocs/luci-static/resources/view/status/include/10_system.js"
-SYS_10_SRC="$(dirname "$0")/patches/luci-mod-status/10_system.js"
-FIX "luci-mod-status" "$(dirname "$SYS_10")" cp -f "$SYS_10_SRC" "$SYS_10"
-
-# --- 12. honk：官方配方要求源码预置在 honk/src，tag 从 Makefile 读取 ---
-HONK_PKG="$PACKAGE_PATH/openwrt-packages/honk"
-if [ -f "$HONK_PKG/Makefile" ] && grep -qs "^CONFIG_PACKAGE_luci-app-honk=y" ./Config/*.txt "${GITHUB_WORKSPACE:-.}"/Config/*.txt; then
+#添加并配置 luci-app-athena-led
+ATHENA_LED_DIR="$PACKAGE_PATH/emortal/luci-app-athena-led"
+ATHENA_TMP=$(mktemp -d)
+if git clone -q -b main --depth=1 https://github.com/shaoyifan/athena-led.git "$ATHENA_TMP/repo"; then
 	echo " "
-	HONK_TAG=$(sed -n 's/^HONK_GIT_TAG:=.*,\([^),]*\))$/\1/p' "$HONK_PKG/Makefile" | head -n 1)
-	: "${HONK_TAG:=v0.1.0-beta.8}"
-	rm -rf "$HONK_PKG/src"
-	git clone --depth=1 --branch "$HONK_TAG" https://github.com/daeuniverse/honk "$HONK_PKG/src"
-fi
-
-# --- 13. honk 凭据 /etc/honk/auth.dae 加入 sysupgrade 保留列表（写法幂等）---
-SYS_CONF="./package/base-files/files/etc/sysupgrade.conf"
-if [ -f "$SYS_CONF" ]; then
-	echo " "
-
-	if grep -qs "^/etc/honk/auth.dae$" "$SYS_CONF"; then
-		echo "sysupgrade.conf already keeps /etc/honk/auth.dae!"
-	else
-		echo "/etc/honk/auth.dae" >> "$SYS_CONF"
-		echo "sysupgrade.conf now keeps /etc/honk/auth.dae!"
+	rm -rf "$ATHENA_LED_DIR"
+	mkdir -p "$ATHENA_LED_DIR"
+	cp -r "$ATHENA_TMP/repo/luci-app-athena-led/." "$ATHENA_LED_DIR/"
+	MAKEFILE_PATH="$ATHENA_LED_DIR/Makefile"
+	if [ -f "$MAKEFILE_PATH" ] && grep -q '@TARGET_qualcommax_ipq60xx_DEVICE_jdcloud_re-cs-02' "$MAKEFILE_PATH"; then
+		sed -i 's/@TARGET_qualcommax_ipq60xx_DEVICE_jdcloud_re-cs-02//g' "$MAKEFILE_PATH"
 	fi
-else
-	echo " "
-	echo "[skip] base-files sysupgrade.conf not found - auth.dae will NOT survive sysupgrade"
+	chmod +x "$ATHENA_LED_DIR/root/usr/sbin/athena-led" "$ATHENA_LED_DIR/root/etc/init.d/athena_led" 2>/dev/null || true
+	echo "luci-app-athena-led has been added and fixed!"
 fi
+rm -rf "$ATHENA_TMP"
+
+#首页概览：CPU/NSS/PPE 三行统一进度条
+SYS_10="$FEEDS_PATH/luci/modules/luci-mod-status/htdocs/luci-static/resources/view/status/include/10_system.js"
+FIX "luci-mod-status" "$(dirname "$SYS_10")" cp -f "$(dirname "$0")/patches/luci-mod-status/10_system.js" "$SYS_10"
+
+#honk：官方配方要求源码预置在 honk/src，tag 从 Makefile 读取
+HONK_PKG="$PACKAGE_PATH/openwrt-packages/honk"
+if grep -qs '^CONFIG_PACKAGE_luci-app-honk=y' "${GITHUB_WORKSPACE:-.}"/Config/*.txt; then
+	HONK_TAG=$(sed -n 's/^HONK_GIT_TAG:=.*,\([^),]*\))$/\1/p' "$HONK_PKG/Makefile" | head -n 1)
+	FIX "honk-src" "$HONK_PKG/Makefile" sh -c 'rm -rf "$1/src" && git clone -q --depth=1 --branch "$2" https://github.com/daeuniverse/honk "$1/src"' _ "$HONK_PKG" "${HONK_TAG:-v0.1.0-beta.8}"
+fi
+
+#honk 凭据加入 sysupgrade 保留列表（幂等）
+SYS_CONF="$PACKAGE_PATH/base-files/files/etc/sysupgrade.conf"
+FIX "honk-auth-keep" "$SYS_CONF" sh -c 'grep -qs "^/etc/honk/auth.dae$" "$1" || echo "/etc/honk/auth.dae" >> "$1"' _ "$SYS_CONF"
