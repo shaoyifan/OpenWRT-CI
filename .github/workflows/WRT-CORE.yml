@@ -223,19 +223,29 @@ jobs:
 
           mkdir -p $GITHUB_WORKSPACE/build-reports
           HONK_SRC_DIR=./package/openwrt-packages/honk/src
+          RUST_ARGS=()
           if [ -f "$HONK_SRC_DIR/rust-toolchain.toml" ]; then
-            # 编译前最后一刻按 rust-toolchain.toml 补装交叉 std（幂等），
-            # 并记录 cargo 实际解析到的工具链，便于定位 E0463
+            HONK_TC=$(sed -n 's/^[[:space:]]*channel[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$HONK_SRC_DIR/rust-toolchain.toml" | head -n 1)
+            # 编译前最后一刻按 rust-toolchain.toml 补装交叉 std（幂等）
             (cd "$HONK_SRC_DIR" && rustup target add \
               x86_64-unknown-linux-musl aarch64-unknown-linux-musl)
             (cd "$HONK_SRC_DIR" && rustc --version && rustc --print sysroot && \
               rustup show active-toolchain && rustup target list --installed) |
               tee $GITHUB_WORKSPACE/build-reports/honk-rust.txt
+            # make 内部 rustup 解析出的工具链与准备步骤不一致时，cargo 会找不到 core。
+            # 命令行变量会 export 到包编译环境（toplevel.mk 只 unexport 环境来源的 RUST%），
+            # 直接把 rustup 与 rustc 钉到已装好交叉 std 的那套工具链上。
+            test -n "$HONK_TC"
+            HONK_SYSROOT=$(cd "$HONK_SRC_DIR" && rustc --print sysroot)
+            test -x "$HONK_SYSROOT/bin/rustc"
+            ls "$HONK_SYSROOT/lib/rustlib/aarch64-unknown-linux-musl/lib"/libcore-*.rlib >/dev/null
+            RUST_ARGS=(RUSTUP_TOOLCHAIN="$HONK_TC" RUSTC="$HONK_SYSROOT/bin/rustc")
+            echo "honk Rust override: TC=$HONK_TC RUSTC=$HONK_SYSROOT/bin/rustc"
           fi
           set -o pipefail
-          make -j$(nproc) BUILD_TIME_LOG="$GITHUB_WORKSPACE/build-reports/parallel.tsv" 2>&1 |
+          make -j$(nproc) "${RUST_ARGS[@]}" BUILD_TIME_LOG="$GITHUB_WORKSPACE/build-reports/parallel.tsv" 2>&1 |
             tee $GITHUB_WORKSPACE/build-reports/parallel.log || \
-            make -j1 V=s BUILD_TIME_LOG="$GITHUB_WORKSPACE/build-reports/serial.tsv" 2>&1 |
+            make -j1 V=s "${RUST_ARGS[@]}" BUILD_TIME_LOG="$GITHUB_WORKSPACE/build-reports/serial.tsv" 2>&1 |
             tee $GITHUB_WORKSPACE/build-reports/serial.log
 
       - name: Collect Build Reports
