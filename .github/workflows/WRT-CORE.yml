@@ -249,6 +249,14 @@ jobs:
           zstd -dc "${RUNNER_TEMP}/bpf-linker.tar.zst" | tar -xf - -C "$CARGO_HOME/bin"
           bpf-linker --version
 
+          # 提前确认 musl std 已装到 pinned stable，避免编译 50 分钟后才报 E0463
+          rustup target list --installed --toolchain "${{ steps.honk-rust.outputs.stable }}" \
+            | grep -qx "${{ steps.honk-rust.outputs.target }}" || {
+              echo "::error::honk: missing ${{ steps.honk-rust.outputs.target }} std for ${{ steps.honk-rust.outputs.stable }}"
+              rustup toolchain list
+              exit 1
+            }
+
       - name: Download Packages
         if: ${{ !inputs.WRT_TEST }}
         run: |

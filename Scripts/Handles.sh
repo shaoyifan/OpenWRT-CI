@@ -79,8 +79,9 @@ HONK_PKG="$PACKAGE_PATH/openwrt-packages/honk"
 if grep -qs '^CONFIG_PACKAGE_luci-app-honk=y' "${GITHUB_WORKSPACE:-.}"/Config/*.txt; then
 	HONK_TAG=$(sed -n 's/^HONK_GIT_TAG:=.*,\([^),]*\))$/\1/p' "$HONK_PKG/Makefile" | head -n 1)
 	FIX "honk-src" "$HONK_PKG/Makefile" sh -c 'rm -rf "$1/src" && git clone -q --depth=1 --branch "$2" https://github.com/daeuniverse/honk "$1/src"' _ "$HONK_PKG" "${HONK_TAG:-v0.1.0-beta.8}"
-	# 确保 honk/build.sh 优先使用 rustup 工具链，而非 OpenWrt tools/rust 的 host 工具链
-	FIX "honk-build-path" "$HONK_PKG/src/build.sh" sed -i '/^unset CFLAGS /a unset RUSTC RUSTUP_TOOLCHAIN\nexport PATH="$HOME/.cargo/bin:$PATH"\necho "honk: cargo=$(command -v cargo) $(cargo --version)"' "$HONK_PKG/src/build.sh"
+	# honk/Makefile 的 Build/Compile 执行的是 $(PKG_DIR)/build.sh（openwrt-packages 提供），
+	# 不是 honk/src/build.sh；这里强制它走 rustup 的 pinned toolchain，避开 OpenWrt tools/rust 1.99.1
+	FIX "honk-build-path" "$HONK_PKG/build.sh" sed -i '/^unset CFLAGS /a unset RUSTC CARGO RUSTUP_TOOLCHAIN CARGO_HOME\nexport PATH="$HOME/.cargo/bin:$PATH"\necho "honk: cargo=$(command -v cargo) $(cargo --version)"\necho "honk: rustc=$(rustc --version) sysroot=$(rustc --print sysroot)"' "$HONK_PKG/build.sh"
 fi
 
 #honk 凭据加入 sysupgrade 保留列表（幂等）
