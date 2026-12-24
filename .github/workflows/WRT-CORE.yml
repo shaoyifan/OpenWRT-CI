@@ -233,6 +233,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: ${{ steps.honk-rust.outputs.ebpf }}
+          target: ${{ steps.honk-rust.outputs.target }}
           components: rust-src, llvm-tools
 
       - name: Install bpf-linker for honk
