@@ -73,17 +73,21 @@ for toml in "$MAIN_TOML" "$HONK_SRC_PKG/src/crates/honk-ebpf/rust-toolchain.toml
 	done
 	rustup toolchain install "$TC" "${HONK_ARGS[@]}"
 
-	# 官方 CI 用 dtolnay/rust-toolchain action 装 target 并把该 toolchain 设为 default；
-	# 等价处理，避免 cargo 落到 runner 自带 stable 上（它没有交叉 std）
+	# 官方 CI 用 dtolnay/rust-toolchain action 装 target 并把该 toolchain 设为 default。
+	# 关键：target add 必须在 honk 源码目录里、不带 --toolchain 执行，让
+	# rust-toolchain.toml 参与解析，与 build.sh 里 cargo 的解析路径完全一致；
+	# 显式 --toolchain 可能装到同名但不同的 toolchain 上，编译期照样缺 core。
 	if [ "$toml" = "$MAIN_TOML" ]; then
 		rustup default "$TC"
-		rustup target add --toolchain "$TC" "${HONK_RUST_TARGETS[@]}"
+		(cd "$HONK_SRC_PKG/src" && rustup target add "${HONK_RUST_TARGETS[@]}")
+		SYSROOT=$(cd "$HONK_SRC_PKG/src" && rustc --print sysroot)
 		for t in "${HONK_RUST_TARGETS[@]}"; do
-			rustup target list --installed --toolchain "$TC" | grep -Fxq "$t" || {
-				echo "rustup target $t missing on $TC" >&2
+			ls "$SYSROOT/lib/rustlib/$t/lib"/libcore-*.rlib >/dev/null 2>&1 || {
+				echo "rust-std for $t missing in $SYSROOT (toolchain $(cd "$HONK_SRC_PKG/src" && rustup show active-toolchain))" >&2
 				exit 1
 			}
 		done
+		echo "honk Rust sysroot: $SYSROOT"
 	fi
 done
 echo "=== honk Rust toolchains ==="

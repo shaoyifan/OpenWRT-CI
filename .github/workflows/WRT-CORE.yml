@@ -222,6 +222,16 @@ jobs:
           cd ./wrt/
 
           mkdir -p $GITHUB_WORKSPACE/build-reports
+          HONK_SRC_DIR=./package/openwrt-packages/honk/src
+          if [ -f "$HONK_SRC_DIR/rust-toolchain.toml" ]; then
+            # 编译前最后一刻按 rust-toolchain.toml 补装交叉 std（幂等），
+            # 并记录 cargo 实际解析到的工具链，便于定位 E0463
+            (cd "$HONK_SRC_DIR" && rustup target add \
+              x86_64-unknown-linux-musl aarch64-unknown-linux-musl)
+            (cd "$HONK_SRC_DIR" && rustc --version && rustc --print sysroot && \
+              rustup show active-toolchain && rustup target list --installed) |
+              tee $GITHUB_WORKSPACE/build-reports/honk-rust.txt
+          fi
           set -o pipefail
           make -j$(nproc) BUILD_TIME_LOG="$GITHUB_WORKSPACE/build-reports/parallel.tsv" 2>&1 |
             tee $GITHUB_WORKSPACE/build-reports/parallel.log || \
