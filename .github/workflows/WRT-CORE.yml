@@ -75,13 +75,8 @@ jobs:
         env:
           DEBIAN_FRONTEND: noninteractive
         run: |
-          sudo apt-get -yqq purge firefox
+          # Install build dependencies without upgrading unrelated runner services.
           sudo apt-get -yqq update
-          sudo apt-get -yqq full-upgrade
-          sudo apt-get -yqq autoremove --purge
-          sudo apt-get -yqq autoclean
-          sudo apt-get -yqq clean
-
           sudo apt-get install -y --no-install-recommends \
             bc bison build-essential bzip2 ca-certificates ccache clang \
             cmake cpio curl device-tree-compiler dos2unix file flex \
@@ -90,12 +85,13 @@ jobs:
             llvm ninja-build patch perl pkgconf python3 python3-cryptography \
             python3-dev python3-packaging python3-pyelftools python3-setuptools qemu-utils rsync swig \
             unzip wget xz-utils zlib1g-dev zstd
+          sudo apt-get clean
 
           sudo timedatectl set-timezone "Asia/Shanghai"
 
           sudo mkdir -p /mnt/build_wrt
-          sudo chown $USER:$USER /mnt/build_wrt
-          sudo ln -s /mnt/build_wrt $GITHUB_WORKSPACE/wrt
+          sudo chown "$USER:$USER" /mnt/build_wrt
+          sudo ln -s /mnt/build_wrt "$GITHUB_WORKSPACE/wrt"
 
       - name: Initialization Values
         id: initialize-values
@@ -136,7 +132,9 @@ jobs:
           # GitHub Action 移除国内下载源
           PROJECT_MIRRORS_FILE="./scripts/projectsmirrors.json"
           if [ -f "$PROJECT_MIRRORS_FILE" ]; then
-            sed -i '/.cn\//d; /tencent/d; /aliyun/d' "$PROJECT_MIRRORS_FILE"
+            jq -e --tab 'del(.[][] | select(test(".cn/|tencent|aliyun")))' \
+              "$PROJECT_MIRRORS_FILE" > "$PROJECT_MIRRORS_FILE.tmp"
+            mv -- "$PROJECT_MIRRORS_FILE.tmp" "$PROJECT_MIRRORS_FILE"
           fi
 
       - name: Check Scripts
@@ -194,61 +192,6 @@ jobs:
           $GITHUB_WORKSPACE/.github/scripts/prepare-build-host.sh
 
           make defconfig -j$(nproc) && make clean -j$(nproc)
-
-      - name: Resolve honk Rust toolchain
-        if: ${{ !inputs.WRT_TEST }}
-        id: honk-rust
-        run: |
-          cd ./wrt/
-          if ! grep -qsE '^CONFIG_PACKAGE_(luci-app-)?honk=y' .config; then
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          echo "enabled=true" >> "$GITHUB_OUTPUT"
-
-          SRC=./package/openwrt-packages/honk/src
-          echo "stable=$(grep -oP '^channel\s*=\s*"\K[^"]+' "$SRC/rust-toolchain.toml")" >> "$GITHUB_OUTPUT"
-          echo "ebpf=$(grep -oP '^channel\s*=\s*"\K[^"]+' "$SRC/crates/honk-ebpf/rust-toolchain.toml")" >> "$GITHUB_OUTPUT"
-
-          # 与 honk/build.sh 的映射一致，直接查 make 侧 ARCH_PACKAGES 真值
-          ARCH_PACKAGES=$(make --no-print-directory -s -f - TOPDIR="$PWD" ci-arch <<'MAKE'
-          include $(TOPDIR)/rules.mk
-          ci-arch:
-          	@printf '%s\n' '$(ARCH_PACKAGES)'
-          MAKE
-          )
-          case "$ARCH_PACKAGES" in
-            x86_64)   echo "target=x86_64-unknown-linux-musl" >> "$GITHUB_OUTPUT" ;;
-            aarch64*) echo "target=aarch64-unknown-linux-musl" >> "$GITHUB_OUTPUT" ;;
-            *) echo "unsupported ARCH_PACKAGES: $ARCH_PACKAGES" >&2; exit 1 ;;
-          esac
-
-      - name: Install Rust stable for honk
-        if: ${{ !inputs.WRT_TEST && steps.honk-rust.outputs.enabled == 'true' }}
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: ${{ steps.honk-rust.outputs.stable }}
-          target: ${{ steps.honk-rust.outputs.target }}
-
-      - name: Install Rust nightly for honk eBPF
-        if: ${{ !inputs.WRT_TEST && steps.honk-rust.outputs.enabled == 'true' }}
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: ${{ steps.honk-rust.outputs.ebpf }}
-          components: rust-src, llvm-tools
-
-      - name: Install bpf-linker for honk
-        if: ${{ !inputs.WRT_TEST && steps.honk-rust.outputs.enabled == 'true' }}
-        run: |
-          cd ./wrt/package/openwrt-packages/honk/src
-          export PATH="$CARGO_HOME/bin:$PATH"
-          source .github/ci/pins.env
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/bpf-linker.tar.zst" \
-            "https://github.com/aya-rs/bpf-linker/releases/download/v${BPF_LINKER_VERSION}/bpf-linker-x86_64-unknown-linux-musl.tar.zst"
-          echo "${BPF_LINKER_SHA256}  ${RUNNER_TEMP}/bpf-linker.tar.zst" | sha256sum -c -
-          mkdir -p "$CARGO_HOME/bin"
-          zstd -dc "${RUNNER_TEMP}/bpf-linker.tar.zst" | tar -xf - -C "$CARGO_HOME/bin"
-          bpf-linker --version
 
       - name: Download Packages
         if: ${{ !inputs.WRT_TEST }}
