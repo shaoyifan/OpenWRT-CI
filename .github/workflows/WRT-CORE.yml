@@ -221,7 +221,11 @@ jobs:
         run: |
           cd ./wrt/
 
+          set -o pipefail
           mkdir -p $GITHUB_WORKSPACE/build-reports
+          # rustup shims 必须排在 PATH 最前，否则子构建里的 `cargo +nightly-...`
+          # 会落到非 rustup 代理的 cargo 上（Cargo 不解析 +toolchain 指令）
+          export PATH="$HOME/.cargo/bin:$PATH"
           HONK_SRC_DIR=./package/openwrt-packages/honk/src
           RUST_ARGS=()
           if [ -f "$HONK_SRC_DIR/rust-toolchain.toml" ]; then
@@ -232,17 +236,25 @@ jobs:
             (cd "$HONK_SRC_DIR" && rustc --version && rustc --print sysroot && \
               rustup show active-toolchain && rustup target list --installed) |
               tee $GITHUB_WORKSPACE/build-reports/honk-rust.txt
-            # make 内部 rustup 解析出的工具链与准备步骤不一致时，cargo 会找不到 core。
-            # 命令行变量会 export 到包编译环境（toplevel.mk 只 unexport 环境来源的 RUST%），
-            # 直接把 rustup 与 rustc 钉到已装好交叉 std 的那套工具链上。
+            # 只钉 RUSTC（不传 RUSTUP_TOOLCHAIN）：后者会干扰嵌套 cargo 的
+            # `+toolchain` 指令解析。命令行变量可穿透 toplevel.mk 的 unexport，
+            # 让 honk-core 直接用已装好交叉 std 的 rustc。
             test -n "$HONK_TC"
             HONK_SYSROOT=$(cd "$HONK_SRC_DIR" && rustc --print sysroot)
             test -x "$HONK_SYSROOT/bin/rustc"
             ls "$HONK_SYSROOT/lib/rustlib/aarch64-unknown-linux-musl/lib"/libcore-*.rlib >/dev/null
-            RUST_ARGS=(RUSTUP_TOOLCHAIN="$HONK_TC" RUSTC="$HONK_SYSROOT/bin/rustc")
+            RUST_ARGS=(RUSTC="$HONK_SYSROOT/bin/rustc")
             echo "honk Rust override: TC=$HONK_TC RUSTC=$HONK_SYSROOT/bin/rustc"
+
+            # 预编译 eBPF 对象（含 receipt），放到 build_dir 之外；make 内
+            # build.rs 用 HONK_EBPF_PREBUILT_DIR 校验并嵌入，不再现场调
+            # `cargo +nightly-2026-10-20`，彻底避开 make 环境的嵌套工具链解析。
+            HONK_EBPF_PREBUILT="$GITHUB_WORKSPACE/honk-ebpf-prebuilt"
+            rm -rf "$HONK_EBPF_PREBUILT"
+            (cd "$HONK_SRC_DIR" && env -u RUSTC -u RUSTUP_TOOLCHAIN -u RUSTFLAGS \
+              sh ci/ebpf-objects.sh build packet-ebpf)
+            RUST_ARGS+=(HONK_EBPF_PREBUILT_DIR="$HONK_EBPF_PREBUILT")
           fi
-          set -o pipefail
           make -j$(nproc) "${RUST_ARGS[@]}" BUILD_TIME_LOG="$GITHUB_WORKSPACE/build-reports/parallel.tsv" 2>&1 |
             tee $GITHUB_WORKSPACE/build-reports/parallel.log || \
             make -j1 V=s "${RUST_ARGS[@]}" BUILD_TIME_LOG="$GITHUB_WORKSPACE/build-reports/serial.tsv" 2>&1 |
