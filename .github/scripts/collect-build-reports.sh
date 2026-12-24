@@ -60,6 +60,6 @@ fi
 BUILD_LOG="$REPORT_DIR/serial.log"
 [ -f "$BUILD_LOG" ] || BUILD_LOG="$REPORT_DIR/parallel.log"
 if [ -f "$BUILD_LOG" ]; then
-	grep -nE 'honk:|ERROR:|error:|failed to build|No such file|Killed|out of memory' "$BUILD_LOG" |
+	grep -nE 'honk:|ERROR:|error(:|\[)|failed to build|No such file|Killed|out of memory|may not be installed' "$BUILD_LOG" |
 		tail -80 > "$REPORT_DIR/error-summary.txt" || true
 fi

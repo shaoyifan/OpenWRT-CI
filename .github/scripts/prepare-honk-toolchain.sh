@@ -10,7 +10,7 @@
 set -euo pipefail
 
 # 没选 honk 就跳过（只有启用了 honk 的配置才付工具链成本）
-grep -qs '^CONFIG_PACKAGE_honk=y' .config || { echo "honk not selected, skip honk toolchain"; exit 0; }
+grep -qsE '^CONFIG_PACKAGE_(luci-app-)?honk=y' .config || { echo "honk not selected, skip honk toolchain"; exit 0; }
 
 HONK_SRC_PKG="$PWD/package/openwrt-packages/honk"
 PINS="$HONK_SRC_PKG/src/.github/ci/pins.env"
@@ -41,51 +41,53 @@ if [ -z "$RUSTUP_BIN" ]; then
 		if [ -x "$candidate" ]; then RUSTUP_BIN=$candidate; break; fi
 	done
 fi
-if [ -n "$RUSTUP_BIN" ]; then
-	PATH="$(dirname "$RUSTUP_BIN"):$PATH"
-	export PATH
-
-	# honk 的 rust-toolchain.toml 只声明 channel+components，不带交叉目标的 std；
-	# 官方 workflow 是单独 rustup target add 的（Makefile 注释 "environment is prepared
-	# by the workflow" 指的就是它）。这里按本 target 的 ARCH_PACKAGES 推导目标三元组，
-	# 与 build.sh 的映射一致：x86_64 → x86_64-unknown-linux-musl，aarch64* → aarch64-...
-	HONK_RUST_TARGET=""
-	case "$(sed -n 's/^CONFIG_TARGET_ARCH_PACKAGES="\?\([^"]*\)"\?/\1/p' .config | head -n 1)" in
-		x86_64)  HONK_RUST_TARGET="x86_64-unknown-linux-musl" ;;
-		aarch64*) HONK_RUST_TARGET="aarch64-unknown-linux-musl" ;;
-		*)
-			echo "WARNING: unsupported ARCH_PACKAGES '$(sed -n 's/^CONFIG_TARGET_ARCH_PACKAGES="\([^"]*\)"/\1/p' .config | head -n 1)' - skipping Rust target add" >&2
-			;;
-	esac
-
-	for toml in "$HONK_SRC_PKG/src/rust-toolchain.toml" \
-		"$HONK_SRC_PKG/src/crates/honk-ebpf/rust-toolchain.toml"; do
-		if [ -f "$toml" ]; then
-			TC=$(awk -F'"' '/^[[:space:]]*channel[[:space:]]*=/{print $2; exit}' "$toml")
-			if [ -n "$TC" ]; then
-				echo "Installing honk pinned Rust toolchain: $TC"
-				# 显式安装不会应用 toml 里的 components（ebpf 工具链的 rust-src/llvm-tools
-				# 缺了会在编 bpfel-unknown-none 时挂掉），所以从 toml 解析出来一并装
-				HONK_ARGS=(--profile minimal)
-				for COMP in $(sed -n 's/^components[[:space:]]*=[[:space:]]*//p' "$toml" |
-					grep -oE '"[^"]+"' | tr -d '"'); do
-					HONK_ARGS+=(--component "$COMP")
-				done
-				rustup toolchain install "$TC" "${HONK_ARGS[@]}"
-				# 主工作流（honk-core）的工具链需要目标 std；ebpf 工具链编 bpfel-unknown-none，
-				# 用 rust-src（pinned components 已含）从源码出 core，不需要预装 std
-				if [ -n "$HONK_RUST_TARGET" ] && [ "$toml" = "$HONK_SRC_PKG/src/rust-toolchain.toml" ]; then
-					echo "Adding Rust target $HONK_RUST_TARGET to $TC"
-					rustup target add --toolchain "$TC" "$HONK_RUST_TARGET"
-				fi
-			fi
-		else
-			echo "WARNING: $toml not found - honk source missing? (Handles.sh step 12)"
-		fi
-	done
-else
-	echo "WARNING: rustup missing - honk build will fail"
+if [ -z "$RUSTUP_BIN" ]; then
+	echo "rustup is missing from the GitHub runner" >&2
+	exit 1
 fi
+PATH="$(dirname "$RUSTUP_BIN"):$PATH"
+export PATH
+
+# build.sh 的映射只认这两种 musl 三元组。不要从 .config 的 CONFIG_TARGET_ARCH_PACKAGES
+# 推导：那是 rules.mk 用的 make 侧变量，defconfig 未必写进 .config，取空会漏装 std，
+# 到编译期才报 E0463 can't find crate for core。两个都装，成本只有一份交叉 std。
+HONK_RUST_TARGETS=(x86_64-unknown-linux-musl aarch64-unknown-linux-musl)
+MAIN_TOML="$HONK_SRC_PKG/src/rust-toolchain.toml"
+for toml in "$MAIN_TOML" "$HONK_SRC_PKG/src/crates/honk-ebpf/rust-toolchain.toml"; do
+	if [ ! -f "$toml" ]; then
+		echo "honk source missing: $toml (Handles.sh step 12 did not check out the tag)" >&2
+		exit 1
+	fi
+	TC=$(awk -F'"' '/^[[:space:]]*channel[[:space:]]*=/{print $2; exit}' "$toml")
+	if [ -z "$TC" ]; then
+		echo "cannot parse channel from $toml" >&2
+		exit 1
+	fi
+	echo "Installing honk pinned Rust toolchain: $TC"
+	# 显式安装不会应用 toml 里的 components（ebpf 工具链的 rust-src/llvm-tools
+	# 缺了会在编 bpfel-unknown-none 时挂掉），所以从 toml 解析出来一并装
+	HONK_ARGS=(--profile minimal)
+	for COMP in $(sed -n 's/^components[[:space:]]*=[[:space:]]*//p' "$toml" |
+		grep -oE '"[^"]+"' | tr -d '"'); do
+		HONK_ARGS+=(--component "$COMP")
+	done
+	rustup toolchain install "$TC" "${HONK_ARGS[@]}"
+
+	# 官方 CI 用 dtolnay/rust-toolchain action 装 target 并把该 toolchain 设为 default；
+	# 等价处理，避免 cargo 落到 runner 自带 stable 上（它没有交叉 std）
+	if [ "$toml" = "$MAIN_TOML" ]; then
+		rustup default "$TC"
+		rustup target add --toolchain "$TC" "${HONK_RUST_TARGETS[@]}"
+		for t in "${HONK_RUST_TARGETS[@]}"; do
+			rustup target list --installed --toolchain "$TC" | grep -Fxq "$t" || {
+				echo "rustup target $t missing on $TC" >&2
+				exit 1
+			}
+		done
+	fi
+done
+echo "=== honk Rust toolchains ==="
+rustup show
 
 # bpf-linker（prebuilt 二进制，tarball 内是裸文件，直接解到 /usr/local/bin）
 if [ "$(bpf-linker --version 2>/dev/null | awk '{print $2}')" != "$BPF_LINKER_VERSION" ]; then
