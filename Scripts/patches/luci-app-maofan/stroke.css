@@ -7,4 +7,18 @@
 /* 首页 bar 统一变薄（连接数 KPI / 路由器状态卡 / 温度条），不影响升级进度条 */
 .mf-kpi .mf-bar-track,
 .mf-hw-bar,
-.mf-temp-track { height: 4px; }
+.mf-hw-metric-grid .mf-cpu-seg,
+.mf-temp-track { height: 4px !important; }
+/* 硬解条：实际流表数值 + 百分比同排，窄卡片下不挤压 */
+.mf-accel-gauge .mf-temp-v { font-size: 11px; }
+.mf-accel-gauge .mf-accel-num { font-weight: 500; color: var(--mf-muted); }
+/* 上网信息与路由器状态互换后的等高适配 */
+.mf-row-mid .mf-hw-card { display: flex; flex-direction: column; }
+.mf-row-mid .mf-hw-card .mf-features-row { margin-top: auto; }
+.mf-col-right-bottom > .mf-equal-card { height: auto; }
+.mf-row-bottom.is-aligned .mf-col-right-bottom > .mf-equal-card {
+	display: flex;
+	flex-direction: column;
+	flex: 1 0 auto;
+	height: auto;
+}

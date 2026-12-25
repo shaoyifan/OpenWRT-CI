@@ -34,7 +34,7 @@ AURORA_PATH="$PACKAGE_PATH/luci-app-aurora-config/root/usr/share/aurora"
 FIX "theme-aurora" "$AURORA_PATH" find "$AURORA_PATH" -type f -name '*.template' -exec sed -i \
 	"s/nav_type '.*'/nav_type 'dropdown'/g; s/struct_radius_base '.*'/struct_radius_base '0.125rem'/g" {} +
 
-#maofan首页：曲线线宽与状态卡bar厚度走CSS覆盖，路由器状态温度之上加硬解（NSS/PPE）横排两段条（增量补丁，锚点失配则整体跳过）
+#maofan首页：曲线线宽/状态卡bar厚度走CSS覆盖，路由器状态温度之上加硬解（NSS/PPE）横排两段条并互换「上网信息」与「路由器状态」（增量补丁，锚点失配则整体跳过）
 MF_JS="$PACKAGE_PATH/luci-theme-maofan/packages/luci-app-maofan/htdocs/luci-static/resources/maofan/dashboard.js"
 MF_DIR="$(dirname "$MF_JS")"
 MF_PATCH="$(dirname "$0")/patches/luci-app-maofan"
