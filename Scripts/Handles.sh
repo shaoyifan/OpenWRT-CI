@@ -41,7 +41,7 @@ MF_PATCH="$(dirname "$0")/patches/luci-app-maofan"
 mf_stroke() {
 	grep -q 'mf-ath-stroke' "$MF_DIR/dashboard.css" || cat "$MF_PATCH/stroke.css" >> "$MF_DIR/dashboard.css"
 }
-mf_patch() { grep -q 'makeAccelGauge' "$1" || { patch --batch --forward --dry-run "$1" "$2" && patch --batch --forward --no-backup-if-mismatch "$1" "$2"; }; }
+mf_patch() { grep -q 'hwAccelBlock' "$1" || { patch --batch --forward --dry-run "$1" "$2" && patch --batch --forward --no-backup-if-mismatch "$1" "$2"; }; }
 FIX "theme-maofan-stroke" "$MF_DIR" mf_stroke
 FIX "theme-maofan-card" "$MF_DIR" mf_patch "$MF_JS" "$MF_PATCH/dashboard-card.patch"
 
