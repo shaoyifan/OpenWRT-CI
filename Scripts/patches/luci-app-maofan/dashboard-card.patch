@@ -16,7 +16,7 @@
  
 +		var accelGrid = el('div', 'mf-temp-grid');
 +		var hwAccelBlock = add(el('div', 'mf-hw-row mf-hw-temp-grid'), [
-+			el('span', 'mf-hw-label', '卸载'),
++			el('span', 'mf-hw-label', '硬解'),
 +			accelGrid
 +		]);
 +
@@ -39,7 +39,7 @@
  			featuresWrap: featuresWrap,
  			wifiCard: wifiCard,
  			wifiListEl: wifiListEl,
-@@ -3377,6 +3388,49 @@
+@@ -3377,6 +3388,50 @@
  		ui.tempGrid.className = 'mf-temp-grid' + (tempLayout === 'stack' ? ' is-stack' : (tempNodes.length <= 1 ? ' is-single' : ''));
  		ui.tempGrid.replaceChildren.apply(ui.tempGrid, tempNodes);
  
@@ -57,9 +57,10 @@
 +			var lvl = pc >= 85 ? 'danger' : (pc >= 65 ? 'warn' : 'ok');
 +			var fill = el('div', 'mf-temp-fill');
 +			fill.style.clipPath = 'inset(0 ' + (100 - pc).toFixed(2) + '% 0 0 round 999px)';
-+			if (m && pc >= 0.5 && tot) {
++			// 两段式：整体占比决定条宽，条内按 IPv4/IPv6 深浅分段；低占用不区分
++			if (m && pc >= 0.5 && tot && v6) {
 +				var segB = el('div', '');
-+				segB.style.cssText = 'position:absolute;inset:0;background:linear-gradient(rgba(255,255,255,.55),rgba(255,255,255,.55));clip-path:inset(0 0 0 ' + (100 * v4 / tot).toFixed(2) + '%)';
++				segB.style.cssText = 'position:absolute;top:0;bottom:0;left:' + (pc * v4 / tot).toFixed(2) + '%;width:' + (pc * v6 / tot).toFixed(2) + '%;background:linear-gradient(rgba(255,255,255,.6),rgba(255,255,255,.6))';
 +				fill.appendChild(segB);
 +			}
 +			var gauge;
@@ -89,7 +90,7 @@
  		// 3-column Acceleration, Congestion Control & FullCone status tiles (hw=green, sw/sfe=yellow, off=dashed gray)
  		var feat = s.features || {};
  		function makeFeatTile(title, valueText, stateCls, tip) {
-@@ -3435,6 +3489,11 @@
+@@ -3435,6 +3490,11 @@
  		try {
  			var askHistory = needHistory;
  			var s = await api.snapshot(askHistory);
