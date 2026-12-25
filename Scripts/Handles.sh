@@ -34,14 +34,14 @@ AURORA_PATH="$PACKAGE_PATH/luci-app-aurora-config/root/usr/share/aurora"
 FIX "theme-aurora" "$AURORA_PATH" find "$AURORA_PATH" -type f -name '*.template' -exec sed -i \
 	"s/nav_type '.*'/nav_type 'dropdown'/g; s/struct_radius_base '.*'/struct_radius_base '0.125rem'/g" {} +
 
-#maofan首页：曲线线宽走CSS覆盖，NAT卡片改NSS/PPE占用（增量补丁，锚点失配则整体跳过）
+#maofan首页：曲线线宽走CSS覆盖，路由器状态温度下方加 NSS/PPE 卸载条（增量补丁，锚点失配则整体跳过）
 MF_JS="$PACKAGE_PATH/luci-theme-maofan/packages/luci-app-maofan/htdocs/luci-static/resources/maofan/dashboard.js"
 MF_DIR="$(dirname "$MF_JS")"
 MF_PATCH="$(dirname "$0")/patches/luci-app-maofan"
 mf_stroke() {
 	grep -q 'mf-ath-stroke' "$MF_DIR/dashboard.css" || cat "$MF_PATCH/stroke.css" >> "$MF_DIR/dashboard.css"
 }
-mf_patch() { grep -q 'NSS / PPE 占用' "$1" || { patch --batch --forward --dry-run "$1" "$2" && patch --batch --forward --no-backup-if-mismatch "$1" "$2"; }; }
+mf_patch() { grep -q 'makeAccelGauge' "$1" || { patch --batch --forward --dry-run "$1" "$2" && patch --batch --forward --no-backup-if-mismatch "$1" "$2"; }; }
 FIX "theme-maofan-stroke" "$MF_DIR" mf_stroke
 FIX "theme-maofan-card" "$MF_DIR" mf_patch "$MF_JS" "$MF_PATCH/dashboard-card.patch"
 
