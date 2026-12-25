@@ -4,3 +4,7 @@
 /* 单设备 sparkline：数据线 + 空数据占位线 */
 .mf-spark path[stroke] { stroke-width: 1.2; }
 .mf-spark line[stroke] { stroke-width: 1; }
+/* 首页 bar 统一变薄（连接数 KPI / 路由器状态卡 / 温度条），不影响升级进度条 */
+.mf-kpi .mf-bar-track,
+.mf-hw-bar,
+.mf-temp-track { height: 4px; }

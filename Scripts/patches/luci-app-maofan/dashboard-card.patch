@@ -10,45 +10,20 @@
  
  var VERSION = '1.3.4';
  var SVG_NS = 'http://www.w3.org/2000/svg';
-@@ -2322,6 +2325,37 @@
+@@ -2322,6 +2325,12 @@
  			storageValEl
  		]);
  
-+		// 硬解（NSS / PPE 流表占用），沿用旧 NAT 卡的两段式进度条样式
-+		function makeAccelRow(label) {
-+			var lab = el('span', '', label);
-+			lab.style.cssText = 'width:30px;font-size:11px;font-weight:650;color:var(--mf-ink)';
-+			var num = el('span', '', '—');
-+			num.style.cssText = 'flex:1;font-size:11px;font-variant-numeric:tabular-nums;color:var(--mf-muted)';
-+			var pct = el('span', 'mf-bar-pct', '—');
-+			var segA = el('div', ''), segB = el('div', '');
-+			segA.style.cssText = 'height:100%;background-color:inherit';
-+			segB.style.cssText = 'height:100%;background-color:inherit;background-image:linear-gradient(rgba(255,255,255,.6),rgba(255,255,255,.6))';
-+			var fill = el('div', 'mf-bar-fill mf-bar-down');
-+			fill.style.display = 'flex';
-+			fill.style.overflow = 'hidden';
-+			add(fill, [segA, segB]);
-+			var track = add(el('div', 'mf-bar-track'), [fill]);
-+			var info = add(el('div', 'mf-bar-row'), [lab, num, pct]);
-+			var line = el('div', '');
-+			line.style.cssText = 'display:flex;flex-direction:column;gap:4px';
-+			add(line, [info, add(el('div', 'mf-bar-row'), [track])]);
-+			return { line: line, num: num, pct: pct, fill: fill, track: track, segA: segA, segB: segB };
-+		}
-+		var accelNss = makeAccelRow('NSS');
-+		var accelPpe = makeAccelRow('PPE');
-+		var accelBody = el('div', '');
-+		accelBody.style.cssText = 'display:flex;flex-direction:column;gap:8px';
-+		add(accelBody, [accelNss.line, accelPpe.line]);
++		var accelGrid = el('div', 'mf-temp-grid');
 +		var hwAccelBlock = add(el('div', 'mf-hw-row mf-hw-temp-grid'), [
 +			el('span', 'mf-hw-label', '硬解'),
-+			accelBody
++			accelGrid
 +		]);
 +
  		var tempGrid = el('div', 'mf-temp-grid');
  		var hwTempBlock = add(el('div', 'mf-hw-row mf-hw-temp-grid'), [
  			el('span', 'mf-hw-label', '温度'),
-@@ -2335,6 +2369,7 @@
+@@ -2335,6 +2344,7 @@
  			hwCpuRow,
  			hwMemRow,
  			hwStorageRow,
@@ -56,46 +31,58 @@
  			hwTempBlock,
  			featuresWrap
  		]);
-@@ -2481,6 +2516,8 @@
+@@ -2481,6 +2491,7 @@
  			storagePctEl: storagePctEl,
  			storageValEl: storageValEl,
  			storageFill: storageFill,
-+			accelNss: accelNss,
-+			accelPpe: accelPpe,
++			accelGrid: accelGrid,
  			tempGrid: tempGrid,
  			featuresWrap: featuresWrap,
  			wifiCard: wifiCard,
-@@ -3374,6 +3411,29 @@
+@@ -3374,6 +3385,42 @@
  		if (!tempNodes.length)
  			tempNodes.push(el('span', 'mf-note', '此设备未提供温度'));
  		ui.hwCard.classList.toggle('is-temp-stack', tempLayout === 'stack');
-+		// 硬解：条宽=总占比，条内按 IPv4/IPv6 深浅两段，小段保底 18% 以免不可见
-+		function renderAccel(row, name, cu) {
++		// 硬解：横向两个 bar（温度条布局），颜色与 IPv4/IPv6 深浅两段沿用旧 NAT 卡
++		ui.accelGrid.className = 'mf-temp-grid' + (tempLayout === 'stack' ? ' is-stack' : '');
++		function makeAccelGauge(name, cu) {
 +			var m = new RegExp(name + ':\\s*(\\d+)/(\\d+)\\s*\\(IPv4:\\s*(\\d+)\\s+IPv6:\\s*(\\d+)\\)').exec(cu || '');
-+			if (!m) {
-+				setText(row.num, '不支持');
-+				setText(row.pct, '—');
-+				row.fill.style.width = '0%';
-+				return;
++			var pc = 0, valText = '—', tip = name + ' 流表占用不可用', segP = 0;
++			if (m) {
++				var used = +m[1], max = +m[2], v4 = +m[3], v6 = +m[4], tot = v4 + v6;
++				pc = max ? Math.min(100, 100 * used / max) : 0;
++				valText = (pc < 1 && pc > 0 ? pc.toFixed(1) : Math.round(pc)) + '%';
++				tip = name + ' ' + used.toLocaleString() + ' / ' + max.toLocaleString() + ' (IPv4 ' + v4 + ' / IPv6 ' + v6 + ')';
++				segP = (tot && v6 && pc >= 0.5) ? Math.min(45, Math.max(18, 100 * v6 / tot)) : 0;
 +			}
-+			var used = +m[1], max = +m[2], v4 = +m[3], v6 = +m[4], tot = v4 + v6;
-+			var pc = max ? Math.min(100, 100 * used / max) : 0;
-+			setText(row.num, used.toLocaleString() + ' / ' + max.toLocaleString());
-+			setText(row.pct, (pc < 1 && pc > 0 ? pc.toFixed(1) : Math.round(pc)) + '%');
-+			row.fill.style.width = Math.max(pc > 0 ? 2 : 0, pc).toFixed(2) + '%';
-+			row.fill.className = 'mf-bar-fill ' + (pc >= 85 ? 'mf-bar-danger' : (pc >= 65 ? 'mf-bar-warn' : 'mf-bar-down'));
-+			var segP = (tot && v6 && pc >= 0.5) ? Math.min(45, Math.max(18, 100 * v6 / tot)) : 0;
-+			row.segA.style.width = (100 - segP).toFixed(2) + '%';
-+			row.segB.style.width = segP.toFixed(2) + '%';
-+			row.track.title = name + ' ' + used + ' / ' + max + ' (IPv4 ' + v4 + ' / IPv6 ' + v6 + ')';
++			var segA = el('div', ''), segB = el('div', '');
++			segA.style.cssText = 'height:100%;background-color:inherit;width:' + (100 - segP).toFixed(2) + '%';
++			segB.style.cssText = 'height:100%;background-color:inherit;background-image:linear-gradient(rgba(255,255,255,.6),rgba(255,255,255,.6));width:' + segP.toFixed(2) + '%';
++			var fill = el('div', 'mf-bar-fill ' + (pc >= 85 ? 'mf-bar-danger' : (pc >= 65 ? 'mf-bar-warn' : 'mf-bar-down')));
++			fill.style.display = 'flex';
++			fill.style.overflow = 'hidden';
++			fill.style.width = Math.max(pc > 0 ? 2 : 0, pc).toFixed(2) + '%';
++			add(fill, [segA, segB]);
++			var track = add(el('div', 'mf-temp-track'), [fill]);
++			var gauge = add(el('div', 'mf-temp-gauge' + (pc >= 85 ? ' tone-danger' : (pc >= 65 ? ' tone-warn' : ''))), [
++				add(el('div', 'mf-temp-g-head'), [
++					el('span', 'mf-temp-k', name),
++					el('strong', 'mf-temp-v', valText)
++				]),
++				track
++			]);
++			gauge.title = tip;
++			return gauge;
 +		}
-+		renderAccel(ui.accelNss, 'NSS', s.cpuusage);
-+		renderAccel(ui.accelPpe, 'PPE', s.cpuusage);
++		ui.accelGrid.replaceChildren(
++			makeAccelGauge('NSS', s.cpuusage),
++			makeAccelGauge('PPE', s.cpuusage)
++		);
 +
  		ui.tempGrid.className = 'mf-temp-grid' + (tempLayout === 'stack' ? ' is-stack' : (tempNodes.length <= 1 ? ' is-single' : ''));
  		ui.tempGrid.replaceChildren.apply(ui.tempGrid, tempNodes);
  
-@@ -3435,6 +3495,11 @@
+@@ -3435,6 +3482,11 @@
  		try {
  			var askHistory = needHistory;
  			var s = await api.snapshot(askHistory);
