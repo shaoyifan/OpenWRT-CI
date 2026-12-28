@@ -54,7 +54,7 @@ NATMAPT_FILE="$PACKAGE_PATH/luci-app-natmapt/root/usr/share/luci/menu.d/luci-app
 FIX "natmapt" "$NATMAPT_FILE" sed -i "s/network/services/g" "$NATMAPT_FILE"
 
 #添加并配置 luci-app-athena-led
-ATHENA_LED_DIR="$PACKAGE_PATH/emortal/luci-app-athena-led"
+ATHENA_LED_DIR="$PACKAGE_PATH/viking/luci-app-athena-led"
 ATHENA_TMP=$(mktemp -d)
 if git clone -q -b main --depth=1 https://github.com/shaoyifan/athena-led.git "$ATHENA_TMP/repo"; then
 	echo " "
