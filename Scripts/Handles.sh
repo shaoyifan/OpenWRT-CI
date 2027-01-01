@@ -84,6 +84,7 @@ if grep -qs '^CONFIG_PACKAGE_luci-app-honk=y' "${GITHUB_WORKSPACE:-.}"/Config/*.
 	FIX "honk-build-path" "$HONK_PKG/build.sh" sed -i '/^unset CFLAGS /a unset RUSTC CARGO RUSTUP_TOOLCHAIN CARGO_HOME\nexport PATH="$HOME/.cargo/bin:$PATH"\necho "honk: cargo=$(command -v cargo) $(cargo --version)"\necho "honk: rustc=$(rustc --version) sysroot=$(rustc --print sysroot)"' "$HONK_PKG/build.sh"
 fi
 
-#honk 凭据加入 sysupgrade 保留列表（幂等）
+#honk 配置目录加入 sysupgrade 保留列表（幂等；auth.dae/config.dae/data 一并保留，data 与 keep.d 重叠处由 sysupgrade sort -u 去重）
 SYS_CONF="$PACKAGE_PATH/base-files/files/etc/sysupgrade.conf"
-FIX "honk-auth-keep" "$SYS_CONF" sh -c 'grep -qs "^/etc/honk/auth.dae$" "$1" || echo "/etc/honk/auth.dae" >> "$1"' _ "$SYS_CONF"
+FIX "honk-keep" "$SYS_CONF" sh -c 'grep -qsE "^/etc/honk/?$" "$1" || echo "/etc/honk/" >> "$1"' _ "$SYS_CONF"
+FIX "maofan-stats-keep" "$SYS_CONF" sh -c 'grep -qsE "^/etc/maofan/?$" "$1" || echo "/etc/maofan/" >> "$1"' _ "$SYS_CONF"
